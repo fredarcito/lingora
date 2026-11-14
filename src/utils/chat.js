@@ -24,12 +24,17 @@ export function newMessage(role, text, now = new Date()) {
  * What goes to the model: the history word for word (so what it already read
  * is reused) and the new question last. A question whose answer was stopped
  * before it wrote anything goes out too, but without that empty answer, which
- * some services refuse.
- * @param {ChatMessage[]} messages The chat, ending with the new question.
+ * some services refuse. A notice (the Chat page's «No encontré nada…», which
+ * the model never wrote) goes out neither, nor its question: a small model
+ * copies it as the answer to the next one. A clarifying question («¿De quién
+ * hablas?») does go out, since the next message answers it.
+ * @param {(ChatMessage & { notice?: string })[]} messages The chat, ending with the new question.
  * @returns {{ role: "user" | "assistant", text: string }[]}
  */
 export function requestTurns(messages) {
-  const kept = messages.filter((m, i) => !(m.role === "assistant" && !m.text.trim()) && !(m.role === "user" && messages[i + 1]?.role === "assistant" && !messages[i + 1].text.trim()));
+  /** @param {(ChatMessage & { notice?: string }) | undefined} m */
+  const dropped = (m) => m?.role === "assistant" && (!m.text.trim() || (!!m.notice && m.notice !== "clarify"));
+  const kept = messages.filter((m, i) => !dropped(m) && !(m.role === "user" && dropped(messages[i + 1])));
   let turns = kept.map(({ role, text }) => ({ role, text }));
   if (turns.length > MAX_HISTORY) {
     turns = turns.slice(-MAX_HISTORY);
@@ -118,6 +123,109 @@ export function streamingView(text) {
 /** The Chat page's suggestions: each id has its text in `chat.all.suggest.<id>`; one ending in «…» is completed by the user. */
 export const ALL_SUGGESTIONS = ["week", "yesterday", "person"];
 
+/** At most this many suggestions on Home's chat card. */
+export const HOME_SUGGESTIONS = 3;
+
+/**
+ * The phrasings Home's chat card rotates between, by kind. Each id has its
+ * text in `chat.all.suggest.<id>`; the person ones take `{name}`. Every one
+ * names a day or a person, which is what the chat needs to answer well.
+ */
+export const HOME_POOLS = {
+  today: ["today", "todayDecisions", "todayTasks"],
+  yesterday: ["yesterday", "yesterdayPending", "yesterdayDecisions"],
+  week: ["week", "weekDecisions", "weekSummary"],
+  person: ["personPending", "personAgreed"],
+  latest: ["latestMeeting", "latestPending", "latestDecisions"],
+};
+
+/** The person suggestion that always shows when someone has a name. */
+export const HOME_FIXED = "personNamed";
+
+/** The names to suggest come from this many of the latest notes that have names. */
+const NAME_NOTES = 3;
+
+/**
+ * A repeatable random sequence (mulberry32): the same seed gives the same
+ * numbers in [0, 1), so the suggestions stay the same while the app is open.
+ * @param {number} seed @returns {() => number}
+ */
+export function seededRandom(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * The suggestions for Home's chat card, from the saved notes (newest
+ * first, as `notes_list` gives them). «Resume mi última reunión con
+ * {name}» always shows, first, when some note has a named person (the
+ * name rotates among the latest notes that have names). The rest rotate: a
+ * question about a day only when there are notes from it, so none ends in
+ * «no encuentro nada», another about a second person, if there is one, and
+ * one about the last meeting, which always fits. Kinds left over fill the
+ * card with another phrasing of a kind already shown. «Hoy», «ayer» and
+ * «esta semana» (Monday to Sunday, as the chat counts it) are local. Pass
+ * the same `random` sequence (`seededRandom`) to get the same picks.
+ * @param {{ created_at: string, speaker_names?: string[] }[]} notes
+ * @param {Date} [now] @param {() => number} [random]
+ * @returns {{ id: string, name?: string }[]}
+ */
+export function homeSuggestions(notes, now = new Date(), random = Math.random) {
+  const day = 86_400_000;
+  const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const monday = midnight - ((now.getDay() + 6) % 7) * day;
+  const times = notes.map((n) => new Date(n.created_at).getTime()).filter((t) => !Number.isNaN(t));
+  const has = (/** @type {number} */ from, /** @type {number} */ to) => times.some((t) => t >= from && t < to);
+  /** @template T @param {T[]} list @returns {T} */
+  const any = (list) => list[Math.min(list.length - 1, Math.floor(random() * list.length))];
+
+  const clean = (/** @type {{ speaker_names?: string[] }} */ n) => (n.speaker_names ?? []).map((x) => x.trim()).filter(Boolean);
+  const names = [...new Set(notes.map(clean).filter((list) => list.length > 0).slice(0, NAME_NOTES).flat())];
+  /** @type {{ id: string, name?: string }[]} */
+  const out = [];
+  if (names.length > 0) {
+    const name = any(names);
+    out.push({ id: HOME_FIXED, name });
+    names.splice(names.indexOf(name), 1);
+  }
+
+  /** @type {(keyof typeof HOME_POOLS)[]} */
+  const kinds = [];
+  if (has(midnight, midnight + day)) kinds.push("today");
+  if (has(midnight - day, midnight)) kinds.push("yesterday");
+  if (has(monday, midnight + day)) kinds.push("week");
+  if (names.length > 0) kinds.push("person");
+  if (notes.length > 0) kinds.push("latest");
+  // Which kinds, at random, shown in the order above.
+  const chosen = [...kinds]
+    .map((kind) => ({ kind, r: random() }))
+    .sort((a, b) => a.r - b.r)
+    .slice(0, HOME_SUGGESTIONS - out.length)
+    .map((x) => x.kind);
+  /** @param {keyof typeof HOME_POOLS} kind */
+  const unused = (kind) => HOME_POOLS[kind].filter((id) => !out.some((s) => s.id === id));
+  /** @param {keyof typeof HOME_POOLS} kind */
+  const add = (kind) => out.push(kind === "person" ? { id: any(unused(kind)), name: any(names) } : { id: any(unused(kind)) });
+  for (const kind of kinds) if (chosen.includes(kind)) add(kind);
+  // Too few kinds: another phrasing of the ones shown (not of «person», to not repeat a name).
+  for (let added = true; added && out.length < HOME_SUGGESTIONS; ) {
+    added = false;
+    for (const kind of chosen) {
+      if (out.length >= HOME_SUGGESTIONS) break;
+      if (kind === "person" || unused(kind).length === 0) continue;
+      add(kind);
+      added = true;
+    }
+  }
+  return out;
+}
+
 /** A chat's title is its first question, up to this many characters. */
 export const TITLE_CHARS = 60;
 
@@ -140,6 +248,11 @@ export function chatTitle(question) {
   const cut = line.slice(0, TITLE_CHARS);
   const space = cut.lastIndexOf(" ");
   return `${(space > TITLE_CHARS / 2 ? cut.slice(0, space) : cut).replace(/[\s,.;:—–-]+$/, "")}…`;
+}
+
+/** A title with its first letter in capitals, as it is shown in the list. @param {string} title */
+export function capitalize(title) {
+  return title.charAt(0).toLocaleUpperCase() + title.slice(1);
 }
 
 /**

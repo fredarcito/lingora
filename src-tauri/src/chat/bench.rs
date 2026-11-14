@@ -203,6 +203,7 @@ fn notice_text(notice: &Notice) -> String {
         Notice::Clarify { ask } => ask.clone(),
         Notice::Ambiguous { person, names } => format!("¿A qué {person} te refieres? Hay varios: {}.", names.join(", ")),
         Notice::NoPerson { person } => format!("No encontré reuniones con {person}."),
+        Notice::NotInPeriod { person } => format!("No encontré reuniones con {person} en esas fechas."),
         Notice::Vague => "¿De qué periodo, o con quién?".into(),
         Notice::NothingFound => "No encontré nada sobre eso en tus notas.".into(),
         Notice::NoNotes => "Aún no tienes notas.".into(),

@@ -29,3 +29,59 @@
   outline: 2px solid var(--n-ring);
   outline-offset: 2px;
 }
+
+/* As rows: full width, left-aligned, a soft fill and an arrow on hover. */
+.suggestion-chips.is-list {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+
+.is-list .suggestion-chip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: var(--n-radius);
+  border-color: transparent;
+  background: var(--tint-03);
+  text-align: left;
+  color: var(--text);
+  transition: background 0.12s, border-color 0.12s;
+}
+
+.is-list .suggestion-chip:hover:not(:disabled) {
+  background: var(--n-hover);
+  border-color: var(--n-input);
+}
+
+.suggestion-label {
+  flex: 1;
+  min-width: 0;
+}
+
+.suggestion-icon,
+.suggestion-arrow {
+  flex: none;
+  display: inline-flex;
+  color: var(--text-3);
+}
+
+.suggestion-icon svg {
+  width: 15px;
+  height: 15px;
+}
+
+.suggestion-arrow {
+  opacity: 0;
+  transform: translateX(-3px);
+  transition: opacity 0.12s, transform 0.12s;
+}
+
+.is-list .suggestion-chip:hover:not(:disabled) .suggestion-arrow,
+.is-list .suggestion-chip:focus-visible .suggestion-arrow {
+  opacity: 1;
+  transform: none;
+  color: var(--text-2);
+}

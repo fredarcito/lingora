@@ -57,7 +57,9 @@ Responde solo con lo que aparece en ellas; si la respuesta no está, dilo claram
 Responde siempre en el idioma en que está escrita la pregunta, de forma breve y directa, con Markdown sencillo (sin tablas). \
 Di de qué reunión sale cada dato (por su título o su fecha) y no mezcles datos de reuniones distintas como si fueran de una sola; \
 si algo aparece en varias, dilo. \
-Cuando cites algo que se dijo, indica la nota y el momento con el formato [Nota 2, mm:ss]. \
+Cuando cites algo que se dijo, indica la nota y el momento con el formato [Nota 2, mm:ss]; \
+cita solo los pocos momentos que respaldan lo que dices, junto a lo que dices, nunca una lista de citas sueltas. \
+Si el mensaje no es una pregunta, responde con lo que dicen las notas sobre eso. \
 Los números de nota valen solo para esta pregunta. \
 Si aparecen etiquetas \"Persona N\", úsalas tal cual.";
 
@@ -93,6 +95,9 @@ pub enum Notice {
     Ambiguous { person: String, names: Vec<String> },
     /// Nobody in the notes has that name.
     NoPerson { person: String },
+    /// That person is in the notes, but in no meeting of the dates asked
+    /// («¿y Martin estuvo?» about Monday's meeting).
+    NotInPeriod { person: String },
     /// No note, person, topic or date to go on.
     Vague,
     /// The search found nothing.
@@ -194,6 +199,28 @@ fn match_person<'a>(person: &str, notes: &[&'a NoteEntry]) -> (Vec<&'a NoteEntry
     (found, names)
 }
 
+/// The model's «people» that are nobody in the notes but are words in them
+/// go to the topics: «¿y qué dijo de combo?» came back with «combo» as a
+/// person, and the chat said it found no meetings with combo. Someone who
+/// is in no note and no text stays a person, so the chat still says so.
+fn people_as_topics(index: &Index, mut q: Query) -> Query {
+    let all: Vec<&NoteEntry> = index.notes().collect();
+    let ids: Vec<&str> = all.iter().map(|e| e.id.as_str()).collect();
+    // Someone's name, not a title: «Kickoff Atlas» doesn't make Atlas a person.
+    let is_someone = |p: &str| {
+        let wanted = words(p);
+        !wanted.is_empty() && all.iter().flat_map(|e| &e.people).any(|name| wanted.iter().all(|w| words(name).contains(w)))
+    };
+    let (people, topics): (Vec<String>, Vec<String>) = q.people.into_iter().partition(|p| is_someone(p) || index.search(&ids, p).is_empty());
+    q.people = people;
+    for t in topics {
+        if !q.terms.iter().any(|x| fold(x) == fold(&t)) {
+            q.terms.push(t);
+        }
+    }
+    q
+}
+
 /// The score of each unit, with the title and the summary weighing more.
 fn boosted(entry: &NoteEntry, hits: &[Hit]) -> Vec<(Part, f32)> {
     let mut out: Vec<(Part, f32)> = hits
@@ -270,7 +297,10 @@ fn plan(index: &Index, q: &Query, query_text: &str, topic_text: &str, note_ids: 
     let to = q.to.as_deref().unwrap_or("9999");
     candidates.retain(|e| e.date() >= from && e.date() <= to);
     if candidates.is_empty() {
-        return Plan::Notice(Notice::NothingFound);
+        return Plan::Notice(match q.people.as_slice() {
+            [] => Notice::NothingFound,
+            people => Notice::NotInPeriod { person: people.join(", ") },
+        });
     }
     let filtered = !q.people.is_empty() || q.from.is_some() || q.to.is_some();
     // Newest first.
@@ -328,6 +358,10 @@ fn plan(index: &Index, q: &Query, query_text: &str, topic_text: &str, note_ids: 
     let best = scored[0].1;
     scored.retain(|s| s.1 >= best * DETAIL_SHARE);
     scored.truncate(DETAIL_NOTES);
+    // Oldest first, as the overviews: the same notes then make the same
+    // context, which the model already has in memory for a follow-up
+    // (`session.rs`). Each note still gets its share of the budget (`blocks`).
+    scored.sort_by(|a, b| a.0.id.cmp(&b.0.id));
     let picks = scored.iter().map(|(e, _, parts)| Pick { id: e.id.clone(), matched: paragraph_parts(parts) }).collect();
     Plan::Notes { overview: false, picks, basis: None }
 }
@@ -532,12 +566,15 @@ fn check_citations(text: &str, blocks: &[Block]) -> (Vec<Citation>, usize) {
 // ---------- The whole question ----------
 
 /// The model, on the computer or with the user's key (`cloud` and its key).
-async fn complete(cloud: Option<(&Cloud, &str)>, system: String, turns: Vec<Turn>, on_token: OnToken) -> Result<String> {
+/// `aside`: a one-off request that, on the computer, leaves what the chat
+/// read in memory (`local::chat_aside`).
+async fn complete(cloud: Option<(&Cloud, &str)>, system: String, turns: Vec<Turn>, aside: bool, on_token: OnToken) -> Result<String> {
     match cloud {
         Some((service, key)) => {
             let mut on_token = on_token;
             cloud::chat(service, key, &system, &turns, &mut on_token).await
         }
+        None if aside => local::chat_aside(system, turns, on_token).await,
         None => local::chat(system, turns, on_token).await,
     }
 }
@@ -550,7 +587,7 @@ pub async fn answer(dir: PathBuf, turns: Vec<Turn>, today: &str, cloud: Option<(
     prompt::question(&turns)?;
 
     // 1. What the question asks for.
-    let raw = complete(cloud, query::query_system(today), query::query_turns(&turns), Box::new(|_| {})).await?;
+    let raw = complete(cloud, query::query_system(today), query::query_turns(&turns), true, Box::new(|_| {})).await?;
     if answer_stopped() {
         return Ok(AllAnswer::default());
     }
@@ -559,17 +596,49 @@ pub async fn answer(dir: PathBuf, turns: Vec<Turn>, today: &str, cloud: Option<(
         Query::fallback()
     });
     let question = turns.last().map_or("", |t| t.text.as_str());
-    let q = query::refine(q, question, turns.len() > 1);
+    let q = query::refine(query::pin_named_day(q, question, today), question, turns.len() > 1);
     tracing::info!("chat: pregunta {:?}, temas {:?}, personas {:?}, {:?}–{:?}", q.kind, q.terms, q.people, q.from, q.to);
 
     // 2. Which notes, and the context from them.
-    let query_text = format!("{} {}", prompt::search_query(&turns), q.terms.join(" "));
-    let topic_text = q.terms.join(" ");
+    let asked = prompt::search_query(&turns);
+    // A follow-up («¿y qué dijo de combo?», «¿y Martin estuvo?») goes on
+    // with the people and the day of the questions before it, back to the
+    // one that started the thread, unless it names its own.
+    let context: Vec<String> = if query::is_follow_up(question) {
+        let mut before = Vec::new();
+        for t in turns.iter().rev().filter(|t| t.role == super::Role::User).skip(1) {
+            before.push(t.text.clone());
+            if !query::is_follow_up(&t.text) {
+                break;
+            }
+        }
+        before
+    } else {
+        Vec::new()
+    };
+    let mut q = q;
+    if q.from.is_none() && q.to.is_none() {
+        if let Some(day) = context.iter().find_map(|t| query::named_day(t, today)) {
+            q.from = Some(day.clone());
+            q.to = Some(day);
+        }
+    }
     let period = (q.from.clone(), q.to.clone());
     let budget = if cloud.is_some() { CLOUD_BUDGET_CHARS } else { LOCAL_BUDGET_CHARS };
     let folder = dir.clone();
     let built = tauri::async_runtime::spawn_blocking(move || {
-        let plan = with_index(&folder, |index| plan(index, &q, &query_text, &topic_text, note_ids.as_deref()));
+        let plan = with_index(&folder, |index| {
+            let mut q = people_as_topics(index, q);
+            if q.people.is_empty() && !context.is_empty() {
+                let names: Vec<String> = index.notes().flat_map(|e| e.people.iter().cloned()).collect();
+                q.people = context.iter().map(|t| query::carried_people(t, &names)).find(|p| !p.is_empty()).unwrap_or_default();
+            }
+            if !q.terms.is_empty() || !context.is_empty() {
+                tracing::info!("chat: temas {:?}, personas {:?} tras mirar los nombres", q.terms, q.people);
+            }
+            let query_text = format!("{asked} {}", q.terms.join(" "));
+            plan(index, &q, &query_text, &q.terms.join(" "), note_ids.as_deref())
+        });
         match plan {
             Plan::Notice(notice) => Err(notice),
             Plan::Notes { overview, picks, basis } => Ok((overview, blocks(&folder, &picks, overview, budget), basis)),
@@ -588,7 +657,7 @@ pub async fn answer(dir: PathBuf, turns: Vec<Turn>, today: &str, cloud: Option<(
     tracing::info!("chat: {} notas, {} caracteres", blocks.len(), blocks.iter().map(|b| b.text.chars().count()).sum::<usize>());
 
     // 3. The answer, and its citations checked.
-    let text = complete(cloud, system(&blocks, overview, today, (period.0.as_deref(), period.1.as_deref())), turns, on_token).await?;
+    let text = complete(cloud, system(&blocks, overview, today, (period.0.as_deref(), period.1.as_deref())), turns, false, on_token).await?;
     let (citations, invented) = check_citations(&text, &blocks);
     if invented > 0 {
         tracing::warn!("chat: {invented} citas a algo que no se le dio");
@@ -688,6 +757,25 @@ mod tests {
     }
 
     #[test]
+    fn a_person_who_is_only_a_word_is_a_topic() {
+        // «Atlas» is in the notes' text, nobody is called so: a topic.
+        let query = Query { people: vec!["Atlas".into(), "Ana".into()], ..q(Kind::Detail) };
+        let fixed = people_as_topics(&library(), query);
+        assert_eq!(fixed.people, ["Ana"]);
+        assert_eq!(fixed.terms, ["Atlas"]);
+        // Nobody and nowhere: still a person, so the chat says it found no one.
+        let query = Query { people: vec!["Marta".into()], ..q(Kind::Detail) };
+        assert_eq!(people_as_topics(&library(), query).people, ["Marta"]);
+    }
+
+    #[test]
+    fn someone_not_in_the_dates_asked_is_said() {
+        // Luis is only on 2026-11-10.
+        let query = Query { people: vec!["Luis".into()], from: Some("2026-11-03".into()), to: Some("2026-11-03".into()), ..q(Kind::Detail) };
+        assert_eq!(plan(&library(), &query, "", "", None), Plan::Notice(Notice::NotInPeriod { person: "Luis".into() }));
+    }
+
+    #[test]
     fn nobody_with_that_name_says_so() {
         let query = Query { people: vec!["Marta".into()], ..q(Kind::Overview) };
         assert_eq!(plan(&library(), &query, "", "", None), Plan::Notice(Notice::NoPerson { person: "Marta".into() }));
@@ -730,7 +818,10 @@ mod tests {
     fn detail_picks_the_notes_with_the_answer() {
         let query = Query { terms: vec!["presupuesto".into()], ..q(Kind::Detail) };
         let plan = plan(&library(), &query, "¿Qué presupuesto propuso Ana? presupuesto", "¿Qué presupuesto propuso Ana? presupuesto", None);
-        assert_eq!(ids(&plan)[0], "2026-11-03");
+        let picked = ids(&plan);
+        assert!(picked.contains(&"2026-11-03".to_string()), "{picked:?}");
+        // Oldest first, whatever the score, so the same notes make the same context.
+        assert!(picked.windows(2).all(|w| w[0] <= w[1]), "{picked:?}");
         assert_eq!(plan_overview(&plan), Some(false));
         assert_eq!(super::plan(&library(), &q(Kind::Detail), "vacaciones", "vacaciones", None), Plan::Notice(Notice::NothingFound));
     }

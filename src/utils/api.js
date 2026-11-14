@@ -200,7 +200,7 @@ export function errorMessage(e) {
  * @typedef {{ text: string, overview: boolean, notes: import("@utils/chat.js").UsedNote[],
  *   citations: import("@utils/chat.js").Citation[], invented: number, basis: { shown: number, total: number } | null,
  *   notice: { kind: "clarify", ask: string } | { kind: "ambiguous", person: string, names: string[] }
- *     | { kind: "no_person", person: string } | { kind: "vague" | "nothing_found" | "no_notes" } | null }} NotesAnswer
+ *     | { kind: "no_person" | "not_in_period", person: string } | { kind: "vague" | "nothing_found" | "no_notes" } | null }} NotesAnswer
  */
 
 export const api = {

@@ -6,10 +6,14 @@
 //! trimmed: it is either extended (the same chat plus a new question) or
 //! cleared and read again. The answers stay in it as the tokens the model
 //! wrote, not re-tokenized, so the extension is exact.
+//!
+//! The memory has two sequences. The chat's lives in `MAIN_SEQ`; a one-off
+//! request (the Chat page's reading of the question, `answer_aside`) goes in
+//! `ASIDE_SEQ` and is removed after, so it doesn't clear what the chat read.
 
 use super::{answer_stopped, take_utf8, OnToken, Role, Turn};
 use crate::error::{Error, Result};
-use crate::summarizer::{rand_seed, CANCEL, TEMPERATURE};
+use crate::summarizer::{rand_seed, CANCEL, CONTEXT_TOKENS, TEMPERATURE};
 use llama_cpp_2::context::LlamaContext;
 use llama_cpp_2::llama_batch::LlamaBatch;
 use llama_cpp_2::model::LlamaModel;
@@ -22,6 +26,25 @@ pub const MAX_TOKENS: usize = 1_500;
 /// When old messages must go, enough go to leave this much room, so the next
 /// questions add to what was read instead of reading it all again.
 const SLACK: usize = 4_000;
+/// The chat's sequence, `CONTEXT_TOKENS` long.
+const MAIN_SEQ: i32 = 0;
+const MAIN_TOKENS: usize = CONTEXT_TOKENS as usize;
+/// The one-off requests' sequence and its length, on top of the chat's (the
+/// context has `MAIN_TOKENS + ASIDE_TOKENS`). The question's reading is
+/// ~1.5K tokens.
+const ASIDE_SEQ: i32 = 1;
+pub const ASIDE_TOKENS: usize = 4_096;
+/// Longest one-off answer: a line of JSON.
+const ASIDE_MAX_TOKENS: usize = 512;
+/// The chat's answers are penalized for repeating what they already wrote
+/// (the last `PENALTY_LAST_N` tokens): the model once listed a hundred
+/// `[Nota 1, mm:ss]` until it ran out of tokens. Qwen3.5's model card
+/// recommends a presence penalty of 1.5 "to reduce endless repetitions",
+/// warning that a high one may mix languages. Not for the one-off requests:
+/// JSON repeats its quotes on purpose. The bench can try another value with
+/// `LINGORA_CHAT_PRESENCE`.
+const PRESENCE_PENALTY: f32 = 1.5;
+const PENALTY_LAST_N: i32 = 64;
 
 /// The chat's model, with what its memory holds.
 pub struct Session<'a> {
@@ -96,14 +119,14 @@ impl Session<'_> {
         out
     }
 
-    /// The whole prompt, without the oldest messages if they don't fit; and how many went.
-    fn whole_prompt(&self, system: &str, turns: &[Turn]) -> Result<(Vec<LlamaToken>, usize)> {
+    /// The whole prompt, without the oldest messages if they don't fit in
+    /// `room` tokens; and how many went.
+    fn whole_prompt(&self, system: &str, turns: &[Turn], room: usize) -> Result<(Vec<LlamaToken>, usize)> {
         let head = self.system_tokens(system);
         let opener = self.opener();
         let parts: Vec<Vec<LlamaToken>> = turns.iter().map(|t| self.turn_tokens(t)).collect();
         let lens: Vec<usize> = parts.iter().map(Vec::len).collect();
         let roles: Vec<Role> = turns.iter().map(|t| t.role).collect();
-        let room = (self.ctx.n_ctx() as usize).saturating_sub(MAX_TOKENS);
         let dropped = first_kept(&lens, &roles, head.len() + opener.len(), room, SLACK)
             .ok_or_else(|| Error::Notes("La conversación es demasiado larga para el chat.".into()))?;
         let mut tokens = head;
@@ -117,7 +140,7 @@ impl Session<'_> {
         let Some(question) = turns.last().filter(|t| t.role == Role::User) else {
             return Err(Error::Notes("falta la pregunta".into()));
         };
-        let n_ctx = self.ctx.n_ctx() as usize;
+        let n_ctx = MAIN_TOKENS;
         // Until this answer ends well, the memory is not to be trusted.
         let read = self.read.take();
         let tail = self.question_tail(&question.text);
@@ -125,13 +148,13 @@ impl Session<'_> {
         let (fresh, start, dropped) = match reused {
             Some(r) => (tail, r.tokens, r.dropped),
             None => {
-                let (tokens, dropped) = self.whole_prompt(system, turns)?;
-                self.ctx.clear_kv_cache();
+                let (tokens, dropped) = self.whole_prompt(system, turns, n_ctx - MAX_TOKENS)?;
+                self.clear(MAIN_SEQ);
                 (tokens, 0, dropped)
             }
         };
         let t0 = std::time::Instant::now();
-        let (text, end, written) = self.generate(&fresh, start, on_token)?;
+        let (text, end, written) = self.generate(&fresh, start, MAIN_SEQ, MAX_TOKENS, on_token)?;
         tracing::info!(
             "chat: {} tokens leídos ({start} ya en memoria), {written} escritos en {:.1} s",
             fresh.len(),
@@ -145,10 +168,35 @@ impl Session<'_> {
         Ok(text)
     }
 
-    /// Reads `tokens` from position `start` and writes the answer. Returns it,
-    /// where memory ends (`None` if stopped while reading: memory is half
-    /// read) and how many tokens it wrote.
-    fn generate(&mut self, tokens: &[LlamaToken], start: usize, on_token: &mut OnToken) -> Result<(String, Option<usize>, usize)> {
+    /// Answers the last message of `turns` in the aside sequence, reading it
+    /// all, and forgets it: what the chat read stays in memory for its next
+    /// question. For the Chat page's reading of the question, which comes
+    /// before each answer and used to clear the answer's memory.
+    pub fn answer_aside(&mut self, system: &str, turns: &[Turn], on_token: &mut OnToken) -> Result<String> {
+        let (tokens, _) = self.whole_prompt(system, turns, ASIDE_TOKENS - ASIDE_MAX_TOKENS)?;
+        self.clear(ASIDE_SEQ);
+        let t0 = std::time::Instant::now();
+        let result = self.generate(&tokens, 0, ASIDE_SEQ, ASIDE_MAX_TOKENS, on_token);
+        self.clear(ASIDE_SEQ);
+        let (text, _, written) = result?;
+        tracing::info!("chat: aparte, {} tokens leídos, {written} escritos en {:.1} s", tokens.len(), t0.elapsed().as_secs_f32());
+        Ok(text)
+    }
+
+    /// Empties one sequence of the memory; the other keeps what it has.
+    fn clear(&mut self, seq: i32) {
+        if !matches!(self.ctx.clear_kv_cache_seq(Some(seq as u32), None, None), Ok(true)) {
+            // It can't be removed alone: all goes, and the chat reads it again.
+            self.ctx.clear_kv_cache();
+            self.read = None;
+        }
+    }
+
+    /// Reads `tokens` into sequence `seq` from position `start` and writes
+    /// the answer, at most `max_tokens`. Returns it, where memory ends (`None`
+    /// if stopped while reading: memory is half read) and how many tokens it
+    /// wrote.
+    fn generate(&mut self, tokens: &[LlamaToken], start: usize, seq: i32, max_tokens: usize, on_token: &mut OnToken) -> Result<(String, Option<usize>, usize)> {
         let fail = |e: &dyn std::fmt::Display| Error::Notes(format!("falló el chat: {e}"));
         let cancelled = || Error::Notes("el chat se canceló".into());
         let step = self.ctx.n_batch() as usize;
@@ -157,7 +205,7 @@ impl Session<'_> {
             batch.clear();
             for (j, &token) in chunk.iter().enumerate() {
                 let k = i * step + j;
-                batch.add(token, (start + k) as i32, &[0], k == tokens.len() - 1).map_err(|e| fail(&e))?;
+                batch.add(token, (start + k) as i32, &[seq], k == tokens.len() - 1).map_err(|e| fail(&e))?;
             }
             self.ctx.decode(&mut batch).map_err(|e| fail(&e))?;
             if CANCEL.load(Ordering::SeqCst) {
@@ -168,8 +216,16 @@ impl Session<'_> {
             }
         }
 
-        // The same sampling as the summary.
+        // The same sampling as the summary, plus the penalty for the chat's answers.
+        let presence = if seq != MAIN_SEQ {
+            0.0
+        } else if cfg!(test) {
+            std::env::var("LINGORA_CHAT_PRESENCE").ok().and_then(|v| v.parse().ok()).unwrap_or(PRESENCE_PENALTY)
+        } else {
+            PRESENCE_PENALTY
+        };
         let mut sampler = LlamaSampler::chain_simple([
+            LlamaSampler::penalties(self.model.n_vocab(), PENALTY_LAST_N, 1.0, 0.0, presence),
             LlamaSampler::top_k(40),
             LlamaSampler::top_p(0.95, 1),
             LlamaSampler::min_p(0.05, 1),
@@ -179,7 +235,7 @@ impl Session<'_> {
         let vocab = self.model.vocab();
         let mut pos = start + tokens.len();
         let (mut text, mut bytes) = (String::new(), Vec::new());
-        for _ in 0..MAX_TOKENS {
+        for _ in 0..max_tokens {
             if CANCEL.load(Ordering::SeqCst) {
                 return Err(cancelled());
             }
@@ -200,7 +256,7 @@ impl Session<'_> {
             }
             // Every token whose text was kept goes into memory, so it matches the answer.
             batch.clear();
-            batch.add(token, pos as i32, &[0], true).map_err(|e| fail(&e))?;
+            batch.add(token, pos as i32, &[seq], true).map_err(|e| fail(&e))?;
             pos += 1;
             self.ctx.decode(&mut batch).map_err(|e| fail(&e))?;
         }

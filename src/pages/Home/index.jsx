@@ -3,19 +3,23 @@ import { useLang, useT } from "@i18n";
 import { MenuButton } from "@components/Sidebar";
 import PairBar from "@components/PairBar";
 import ThemeToggle from "@components/ThemeToggle";
-import { ActivityRow, Badge, CallIcon, ChatInput, LinkButton, ModeCard, PageHeader, PenIcon, SwapIcon, cx } from "@components/shared";
+import { ActivityRow, Badge, CallIcon, ChatInput, LinkButton, ModeCard, PageHeader, PenIcon, SuggestionChips, SwapIcon, cx } from "@components/shared";
 import { useNotesList } from "@hooks/useNotesList.js";
+import { homeSuggestions, seededRandom } from "@utils/chat.js";
 import { dateFormats, relativeDay } from "@utils/noteList.js";
 import styles from "./styles.module.css";
 
 /** How many notes the recent activity shows. */
 const RECENT = 5;
+/** Drawn once per launch: the chat suggestions rotate each time the app opens, not each time Home shows. */
+const LAUNCH_SEED = Math.floor(Math.random() * 2 ** 32);
 
 /**
  * The first screen: the three modes in one line each, the latest notes and
- * the chat with all the notes (a question typed there opens the Chat page
- * with it asked: `onChat`). Picking a mode only calls `onPick`; the
- * wiring (changing mode, going to Translate) lives in `App`. With a lane
+ * the chat with all the notes (a question typed there, or a suggestion
+ * picked, opens the Chat page with it asked: `onChat`). Picking a mode
+ * only calls `onPick`; the wiring (changing mode, going to Translate)
+ * lives in `App`. With a lane
  * running (`running`) only the running mode (`mode`) can be picked: it goes
  * back to it, and its card is the one highlighted. Nothing runs: all cards look alike.
  * @param {{
@@ -37,6 +41,7 @@ export default function Home({ visible, mode, running, callMode, pair, languages
   const formats = useMemo(() => dateFormats(lang), [lang]);
   const { notes, loaded } = useNotesList({ active: visible, live: null, formats, t });
   const recent = notes.slice(0, RECENT);
+  const suggestions = useMemo(() => homeSuggestions(notes, new Date(), seededRandom(LAUNCH_SEED)).map(({ id, name }) => ({ id, label: t(`chat.all.suggest.${id}`, { name }) })), [notes, t]);
 
   /** @type {[import("@app/types").Mode, "audio" | "call" | "notes", string, import("react").ReactNode][]} */
   const modes = [
@@ -107,6 +112,7 @@ export default function Home({ visible, mode, running, callMode, pair, languages
                 <h2 id="home-chat">{t("home.chat.title")}</h2>
               </div>
               <p className="muted">{t("home.chat.desc")}</p>
+              {suggestions.length > 0 && <SuggestionChips layout="list" options={suggestions} onPick={onChat} />}
               <ChatInput
                 className={styles.chatComposer}
                 value={question}

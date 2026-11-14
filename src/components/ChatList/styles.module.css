@@ -130,3 +130,14 @@
 .chat-list-rename input {
   width: 100%;
 }
+
+/* The ⋯ is a quiet button here: no box, only a soft background on hover. */
+.chat-list-menu button {
+  border-color: transparent;
+  background: transparent;
+}
+
+.chat-list-menu button:hover,
+.chat-list-menu button[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+}

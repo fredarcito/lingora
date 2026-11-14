@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useT } from "@i18n";
-import { LinkButton, Select, SourceChips } from "@components/shared";
+import { LinkButton, PickerChip, SourceChips } from "@components/shared";
 import { sourceChips } from "@utils/chat.js";
 import styles from "./styles.module.css";
 
@@ -22,7 +22,8 @@ function chipLabel(title, day, at) {
  * chip per moment it cited (or per note it was given, if it cited none);
  * each opens the note there. For an overview («resume las reuniones con
  * Jeff») the notes it was built from, which the user can change: «×» takes
- * one out, «Añadir nota» adds one, and «Preguntar de nuevo» asks the same
+ * one out, «+ Añadir nota» picks another (newest first, with a search), and
+ * «Preguntar de nuevo» asks the same
  * question with exactly those notes. A note deleted since shows disabled.
  * @param {{ message: import("@utils/chat.js").AllChatMessage, known: { id: string, title: string, created_at: string }[] | null,
  *   formatDay: (date: string) => string, untitled: string,
@@ -66,10 +67,10 @@ export default function AnswerSources({ message, known, formatDay, untitled, onO
   }
 
   const changed = ids.length !== original.length || ids.some((id, i) => id !== original[i]);
-  const addable = (known ?? []).filter((n) => !ids.includes(n.id));
+  const addable = (known ?? []).filter((n) => !ids.includes(n.id)).sort((a, b) => b.id.localeCompare(a.id));
   return (
     <div className={styles.answerSources}>
-      {message.basis && <p className={styles.answerSourcesBasis}>{t("chat.all.basis", { shown: message.basis.shown, total: message.basis.total })}</p>}
+      {message.basis && <p className={styles.answerSourcesBasis}>{t("chat.all.basis", { count: message.basis.shown, total: message.basis.total })}</p>}
       <SourceChips
         label={t("chat.all.basedOn")}
         items={ids.map((id) => ({
@@ -83,12 +84,12 @@ export default function AnswerSources({ message, known, formatDay, untitled, onO
         removeLabel={(item) => t("chat.all.removeNote", { title: item.label })}
       >
         {addable.length > 0 && (
-          <Select
-            className={styles.answerSourcesAdd}
-            value=""
+          <PickerChip
             label={t("chat.all.addNote")}
-            onChange={(id) => id && setIds([...ids, id])}
-            options={[{ value: "", label: t("chat.all.addNote") }, ...addable.map((n) => ({ value: n.id, label: `${(n.title || untitled).trim()} · ${formatDay(n.id.slice(0, 10))}` }))]}
+            searchPlaceholder={t("chat.all.addNoteSearch")}
+            emptyText={t("chat.all.addNoteEmpty")}
+            onPick={(id) => setIds([...ids, id])}
+            options={addable.map((n) => ({ value: n.id, label: (n.title || untitled).trim() || untitled, hint: formatDay(n.id.slice(0, 10)) }))}
           />
         )}
       </SourceChips>

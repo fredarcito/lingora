@@ -44,7 +44,21 @@ pub async fn chat(system: String, turns: Vec<Turn>, on_token: OnToken) -> Result
     }
     start_answer();
     let (reply, answer) = tokio::sync::oneshot::channel();
-    send(Job::Answer { system, turns, on_token, reply });
+    send(Job::Answer { system, turns, on_token, reply, aside: false });
+    answer.await.map_err(|_| interrupted())?
+}
+
+/// Like `chat`, but a one-off request that doesn't touch what the chat has
+/// read (`Session::answer_aside`): the Chat page reads the question with it
+/// before each answer, so a follow-up on the same notes only reads itself.
+/// `system` and `turns` must fit in `session::ASIDE_TOKENS`.
+pub async fn chat_aside(system: String, turns: Vec<Turn>, on_token: OnToken) -> Result<String> {
+    if !is_installed(&model_path()) {
+        return Err(Error::Notes("Falta descargar el resumen.".into()));
+    }
+    start_answer();
+    let (reply, answer) = tokio::sync::oneshot::channel();
+    send(Job::Answer { system, turns, on_token, reply, aside: true });
     answer.await.map_err(|_| interrupted())?
 }
 
@@ -70,7 +84,8 @@ fn interrupted() -> Error {
 }
 
 enum Job {
-    Answer { system: String, turns: Vec<Turn>, on_token: OnToken, reply: tokio::sync::oneshot::Sender<Result<String>> },
+    /// `aside`: a one-off request (`chat_aside`).
+    Answer { system: String, turns: Vec<Turn>, on_token: OnToken, reply: tokio::sync::oneshot::Sender<Result<String>>, aside: bool },
     Count { texts: Vec<String>, reply: tokio::sync::oneshot::Sender<Result<Vec<usize>>> },
 }
 
@@ -148,7 +163,11 @@ fn work(id: u64, inbox: mpsc::Receiver<Job>, path: PathBuf) {
         Ok(model) => model,
         Err(e) => return give_up(id, &inbox, &format!("no se pudo cargar el chat: {e}")),
     };
-    let params = LlamaContextParams::default().with_n_ctx(NonZeroU32::new(CONTEXT_TOKENS));
+    // Two sequences in one memory (see `session.rs`): the chat's and the one-off requests'.
+    let params = LlamaContextParams::default()
+        .with_n_ctx(NonZeroU32::new(CONTEXT_TOKENS + session::ASIDE_TOKENS as u32))
+        .with_n_seq_max(2)
+        .with_kv_unified(true);
     let ctx = match model.new_context(backend, params) {
         Ok(ctx) => ctx,
         Err(e) => return give_up(id, &inbox, &format!("no se pudo preparar el chat: {e}")),
@@ -157,8 +176,9 @@ fn work(id: u64, inbox: mpsc::Receiver<Job>, path: PathBuf) {
     let mut session = Session { model: &model, ctx, read: None };
     loop {
         match inbox.recv_timeout(IDLE) {
-            Ok(Job::Answer { system, turns, mut on_token, reply }) => {
-                let _ = reply.send(session.answer(&system, &turns, &mut on_token));
+            Ok(Job::Answer { system, turns, mut on_token, reply, aside }) => {
+                let answer = if aside { session.answer_aside(&system, &turns, &mut on_token) } else { session.answer(&system, &turns, &mut on_token) };
+                let _ = reply.send(answer);
             }
             Ok(Job::Count { texts, reply }) => {
                 let _ = reply.send(Ok(texts.iter().map(|t| session.count(t)).collect()));
@@ -234,9 +254,16 @@ mod tests {
         assert!(a2.to_lowercase().contains("viernes"), "{a2}");
         assert!(second < first / 3.0, "la segunda pregunta volvió a leer la nota ({first:.1} s → {second:.1} s)");
 
+        // A one-off request in between (the Chat page's reading of the
+        // question) doesn't clear what the chat read.
+        let aside = chat_aside("Responde solo con un número.".into(), vec![turn(Role::User, "¿Cuánto es 2 + 2?")], Box::new(|_| {})).await.unwrap();
+        println!("→ aparte: {aside}");
+        assert!(aside.contains('4'), "{aside}");
+
         turns.extend([turn(Role::Assistant, &a2), turn(Role::User, "¿Quién hace las fotos?")]);
-        let (a3, _) = ask(turns.clone()).await;
+        let (a3, third) = ask(turns.clone()).await;
         assert!(a3.contains("Marta"), "{a3}");
+        assert!(third < first / 3.0, "la petición aparte borró lo leído ({first:.1} s → {third:.1} s)");
 
         // Another chat on the same note: everything is read again, and it doesn't remember a1/a2.
         let (fresh, again) = ask(vec![turn(Role::User, "¿Quién se encarga de las fotos?")]).await;

@@ -18,6 +18,8 @@ export function noticeText(notice) {
       return t("chat.all.notice.ambiguous", { person: notice.person, names: notice.names.join(", ") });
     case "no_person":
       return t("chat.all.notice.noPerson", { person: notice.person });
+    case "not_in_period":
+      return t("chat.all.notice.notInPeriod", { person: notice.person });
     case "vague":
       return t("chat.all.notice.vague");
     case "no_notes":

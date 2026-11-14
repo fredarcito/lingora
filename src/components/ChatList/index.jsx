@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useT } from "@i18n";
 import { Button, ConfirmDialog, IconButton, Menu, MenuItem, ChatIcon, MoreIcon, PlusIcon, TextField, cx, useDismiss } from "@components/shared";
-import { chatGroups, TITLE_CHARS } from "@utils/chat.js";
+import { capitalize, chatGroups, TITLE_CHARS } from "@utils/chat.js";
 import styles from "./styles.module.css";
 
 /**
@@ -57,7 +57,7 @@ export default function ChatList({ chats, currentId, onNew, onOpen, onRename, on
                     <>
                       <button type="button" className={styles.chatListOpen} aria-current={c.id === currentId ? "page" : undefined} onClick={() => onOpen(c.id)}>
                         <ChatIcon />
-                        <span>{c.title || t("chat.all.untitled")}</span>
+                        <span>{c.title ? capitalize(c.title) : t("chat.all.untitled")}</span>
                       </button>
                       <div className={styles.chatListMenu}>
                         <IconButton

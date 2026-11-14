@@ -12,11 +12,6 @@
   color: var(--text-2);
 }
 
-.answer-sources-add {
-  max-width: 220px;
-  font-size: 12px;
-}
-
 .answer-sources-again {
   font-size: 13px;
 }

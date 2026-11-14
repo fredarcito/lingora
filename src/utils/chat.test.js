@@ -4,6 +4,9 @@ import {
   TITLE_CHARS,
   chatGroups,
   chatTitle,
+  HOME_POOLS,
+  homeSuggestions,
+  seededRandom,
   isCheckedCitation,
   localDate,
   messageTime,
@@ -41,6 +44,13 @@ describe("requestTurns", () => {
   it("leaves out a stopped answer with nothing written, with its question", () => {
     const chat = [m("user", "a"), m("assistant", ""), m("user", "b")];
     expect(requestTurns(chat)).toEqual([{ role: "user", text: "b" }]);
+  });
+
+  it("leaves out a notice with its question, but keeps a clarifying question", () => {
+    const found = { ...m("assistant", "No encontré nada sobre eso en tus notas."), notice: "nothing_found" };
+    const ask = { ...m("assistant", "¿De quién hablas?"), notice: "clarify" };
+    expect(requestTurns([m("user", "a"), found, m("user", "b")])).toEqual([{ role: "user", text: "b" }]);
+    expect(requestTurns([m("user", "a"), ask, m("user", "b")]).map((t) => t.text)).toEqual(["a", "¿De quién hablas?", "b"]);
   });
 
   it("keeps the last messages of a very long chat, starting with a question", () => {
@@ -195,5 +205,87 @@ describe("trailingCitations", () => {
     expect(trailingCitations("Sin citas.")).toEqual({ text: "Sin citas.", cites: [] });
     expect(trailingCitations("[Nota 1, 00:10]").cites).toEqual([]);
     expect(trailingCitations("Un [enlace]").cites).toEqual([]);
+  });
+});
+
+describe("homeSuggestions", () => {
+  // Friday 13 Nov 2026, 18:00 local: the week started on Monday the 9th.
+  const now = new Date(2026, 10, 13, 18, 0);
+  const at = (/** @type {number} */ d, h = 10, names = /** @type {string[]} */ ([])) => ({
+    created_at: new Date(2026, 10, d, h).toISOString(),
+    speaker_names: names,
+  });
+  const first = () => 0;
+  /** The kind of each suggestion, to test which show regardless of the phrasing. */
+  const kinds = (/** @type {{ id: string }[]} */ list) =>
+    list.map((s) => (s.id === "personNamed" ? "fixed" : Object.entries(HOME_POOLS).find(([, ids]) => ids.includes(s.id))?.[0]));
+
+  it("shows nothing without notes", () => {
+    expect(homeSuggestions([], now)).toEqual([]);
+  });
+
+  it("only offers the days that have notes, and always the last meeting", () => {
+    expect(kinds(homeSuggestions([at(12)], now, first))).toEqual(["yesterday", "week", "latest"]);
+    expect(kinds(homeSuggestions([at(2)], now)).sort()).toEqual(["latest", "latest", "latest"]);
+  });
+
+  it("fills the card with other phrasings, never the same one twice", () => {
+    for (let seed = 0; seed < 50; seed++) {
+      const list = homeSuggestions([at(10)], now, seededRandom(seed));
+      expect(list).toHaveLength(3);
+      expect(new Set(list.map((x) => x.id)).size).toBe(3);
+      expect(kinds(list).every((k) => k === "week" || k === "latest")).toBe(true);
+    }
+  });
+
+  it("always shows the last meeting with someone first, whatever rotates", () => {
+    const notes = [at(13, 10, ["Jeff"]), at(12, 10, ["Ana"])];
+    for (let seed = 0; seed < 50; seed++) {
+      const list = homeSuggestions(notes, now, seededRandom(seed));
+      expect(list).toHaveLength(3);
+      expect(list[0].id).toBe("personNamed");
+      expect(["Jeff", "Ana"]).toContain(list[0].name);
+    }
+  });
+
+  it("asks about a second person by another name", () => {
+    const list = homeSuggestions([at(2, 10, ["Jeff", " ", "Ana"])], now, first);
+    expect(list.slice(0, 2)).toEqual([{ id: "personNamed", name: "Jeff" }, { id: "personPending", name: "Ana" }]);
+  });
+
+  it("takes the names from the latest notes that have names", () => {
+    const notes = [...Array.from({ length: 6 }, () => at(2)), at(1, 10, ["Jeff"])];
+    expect(homeSuggestions(notes, now, first)[0]).toEqual({ id: "personNamed", name: "Jeff" });
+    const many = [at(5, 10, ["A"]), at(4, 10, ["B"]), at(3, 10, ["C"]), at(2, 10, ["Luis"])];
+    for (let seed = 0; seed < 50; seed++) expect(homeSuggestions(many, now, seededRandom(seed))[0].name).not.toBe("Luis");
+  });
+
+  it("gives the same picks for the same seed", () => {
+    const notes = [at(13, 10, ["Jeff", "Ana"]), at(12)];
+    expect(homeSuggestions(notes, now, seededRandom(7))).toEqual(homeSuggestions(notes, now, seededRandom(7)));
+  });
+
+  it("counts the week from Monday", () => {
+    const monday = new Date(2026, 10, 9, 9, 0);
+    const shown = kinds(homeSuggestions([at(8, 20)], monday, first));
+    expect(shown).toContain("yesterday");
+    expect(shown).not.toContain("week");
+  });
+
+  it("ignores dates it can't read", () => {
+    expect(kinds(homeSuggestions([{ created_at: "raro" }], now))).toEqual(["latest", "latest", "latest"]);
+  });
+});
+
+describe("seededRandom", () => {
+  it("repeats for a seed and stays in [0, 1)", () => {
+    const a = seededRandom(42);
+    const b = seededRandom(42);
+    for (let i = 0; i < 100; i++) {
+      const x = a();
+      expect(x).toBe(b());
+      expect(x).toBeGreaterThanOrEqual(0);
+      expect(x).toBeLessThan(1);
+    }
   });
 });
