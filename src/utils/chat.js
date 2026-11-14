@@ -328,6 +328,21 @@ export function sourceChips(notes, citations) {
   });
 }
 
+/**
+ * The notes a follow-up («¿me quedó alguna tarea?», «en esta misma reunión»)
+ * is about: those of the last answer that had notes. Of them, the ones it
+ * cited or named by title (an overview of five newest notes that answered
+ * about one), or all of them if it did neither.
+ * @param {AllChatMessage[]} messages @returns {string[] | null}
+ */
+export function lastAnswerNotes(messages) {
+  const last = [...messages].reverse().find((m) => m.role === "assistant" && m.notes?.length);
+  if (!last?.notes) return null;
+  const cited = new Set((last.citations ?? []).map((c) => c.n));
+  const used = last.notes.filter((n) => cited.has(n.n) || (n.title.trim() !== "" && last.text.includes(n.title)));
+  return (used.length ? used : last.notes).map((n) => n.id);
+}
+
 /** `[Nota 2, 12:` half written at the end of an answer: hidden until complete. @param {string} text */
 export function streamingCitesView(text) {
   return streamingView(text.replace(/\[(?:n|no|not|nota?|note)(?:\s*\d*\s*[,·]?\s*\d{0,2}(?::\d{0,2}){0,2})?$/i, ""));

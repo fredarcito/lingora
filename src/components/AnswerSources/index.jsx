@@ -12,9 +12,14 @@ function clockOf(secs) {
   return h ? `${h}:${two(Math.floor((s % 3600) / 60))}:${two(s % 60)}` : `${two(Math.floor(s / 60))}:${two(s % 60)}`;
 }
 
-/** «Reunión con Ana · 3 nov» / «Reunión con Ana · 12:40». @param {string} title @param {string} day @param {number | null} at */
+/**
+ * «Reunión con Ana · 3 nov» / «Reunión con Ana · 12:40». The day is left out
+ * when the title already has it («Notas del 3 nov, 10:32»).
+ * @param {string} title @param {string} day @param {number | null} at
+ */
 function chipLabel(title, day, at) {
-  return `${title} · ${at === null ? day : clockOf(at)}`;
+  if (at !== null) return `${title} · ${clockOf(at)}`;
+  return title.includes(day) ? title : `${title} · ${day}`;
 }
 
 /**
@@ -49,20 +54,21 @@ export default function AnswerSources({ message, known, formatDay, untitled, onO
   if (!message.overview) {
     const chips = sourceChips(notes, message.citations ?? []);
     return (
-      <SourceChips
-        className={styles.answerSources}
-        label={t("chat.all.sources")}
-        items={chips.map((c) => ({
-          key: `${c.id}@${c.at ?? ""}`,
-          label: chipLabel(titleOf(c.id), formatDay(c.date), c.at),
-          disabled: !exists(c.id),
-          title: exists(c.id) ? undefined : t("chat.all.deletedNote"),
-        }))}
-        onOpen={(key) => {
-          const [id, at] = key.split("@");
-          onOpen(id, at ? Number(at) : null);
-        }}
-      />
+      <div className={styles.answerSources}>
+        <SourceChips
+          label={t("chat.all.sources")}
+          items={chips.map((c) => ({
+            key: `${c.id}@${c.at ?? ""}`,
+            label: chipLabel(titleOf(c.id), formatDay(c.date), c.at),
+            disabled: !exists(c.id),
+            title: exists(c.id) ? undefined : t("chat.all.deletedNote"),
+          }))}
+          onOpen={(key) => {
+            const [id, at] = key.split("@");
+            onOpen(id, at ? Number(at) : null);
+          }}
+        />
+      </div>
     );
   }
 
@@ -75,7 +81,7 @@ export default function AnswerSources({ message, known, formatDay, untitled, onO
         label={t("chat.all.basedOn")}
         items={ids.map((id) => ({
           key: id,
-          label: `${titleOf(id)} · ${dayOf(id)}`,
+          label: chipLabel(titleOf(id), dayOf(id), null),
           disabled: !exists(id),
           title: exists(id) ? undefined : t("chat.all.deletedNote"),
         }))}

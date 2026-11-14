@@ -46,21 +46,22 @@ const SECTIONS = [
 
 /**
  * Panel that opens above the content without pushing it. It closes when
- * choosing, when clicking outside, with Esc or with the ✕. Focus goes to the first
- * entry when it opens and goes back to where it was when it closes.
+ * choosing, when clicking outside, with Esc or with the ✕. Focus goes to the panel
+ * when it opens (not to the first entry, which showed a focus ring nobody asked
+ * for; Tab goes on from there) and goes back to where it was when it closes.
  * With a lane running (`recording`) only the running mode can be picked, like Home's cards.
  * @param {{ open: boolean, view: View, mode: import("@app/types").Mode, callMode: boolean, recording: boolean,
  *   onSelect: (view: View) => void, onPickMode: (mode: import("@app/types").Mode) => void, onClose: () => void }} props
  */
 export default function Sidebar({ open, view, mode, callMode, recording, onSelect, onPickMode, onClose }) {
   const t = useT();
-  const first = useRef(/** @type {HTMLButtonElement | null} */ (null));
+  const panel = useRef(/** @type {HTMLElement | null} */ (null));
   const opener = useRef(/** @type {Element | null} */ (null));
 
   useEffect(() => {
     if (!open) return;
     opener.current = document.activeElement;
-    first.current?.focus();
+    panel.current?.focus();
     /** @param {KeyboardEvent} e */
     const onKey = (e) => {
       if (e.key === "Escape") onClose();
@@ -76,10 +77,9 @@ export default function Sidebar({ open, view, mode, callMode, recording, onSelec
   const service = providerOf(useSummarySource().source);
 
   if (!open) return null;
-  let index = 0;
   return (
     <div className={styles.drawerBackdrop} onClick={onClose}>
-      <nav className={styles.drawer} aria-label={t("sidebar.menu")} onClick={(e) => e.stopPropagation()}>
+      <nav ref={panel} tabIndex={-1} className={styles.drawer} aria-label={t("sidebar.menu")} onClick={(e) => e.stopPropagation()}>
         <div className={styles.drawerHead}>
           <span className={cx("logo", styles.drawerLogo)} aria-hidden>
             <WaveIcon />
@@ -101,7 +101,6 @@ export default function Sidebar({ open, view, mode, callMode, recording, onSelec
               return (
                 <button
                   key={id}
-                  ref={index++ === 0 ? first : undefined}
                   className={cx(styles.drawerEntry, selected && styles.isSelected)}
                   aria-current={selected ? "page" : undefined}
                   disabled={locked || blocked}

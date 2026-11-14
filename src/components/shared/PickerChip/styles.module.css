@@ -8,7 +8,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 3px 10px 3px 8px;
+  padding: 2px 8px 2px 6px;
   border: 1px dashed var(--n-border);
   border-radius: 14px;
   background: transparent;

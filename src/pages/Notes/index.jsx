@@ -33,6 +33,7 @@ export default function Notes({ visible, recording, languages, onMenu, openReque
   const live = recording ? activeNoteId() : null;
   const { notes, loaded, error, load, query, setQuery, period, setPeriod, order, setOrder, months, shown, groups } = useNotesList({
     active: visible && !openId,
+    recording,
     live,
     formats,
     t,

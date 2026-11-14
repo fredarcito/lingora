@@ -6,12 +6,15 @@
 use crate::error::{Error, Result};
 use serde::Serialize;
 use serde_json::Value;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::SystemTime;
 
 const MONTHS: [&str; 12] = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
 
 /// Just enough of a note to list it and search without reading each whole transcript.
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct NoteSummary {
     id: String,
     title: String,
@@ -129,6 +132,10 @@ pub(crate) fn speaker_names(note: &Value) -> Vec<String> {
         .collect()
 }
 
+/// Each note's summary with the modification time and size of its file when
+/// it was made: the list only reads again the notes that changed.
+static LIST_CACHE: Mutex<Option<HashMap<String, (SystemTime, u64, NoteSummary)>>> = Mutex::new(None);
+
 /// The notes, from newest to oldest. Whatever cannot be read is ignored.
 #[tauri::command]
 pub async fn notes_list() -> Result<Vec<NoteSummary>> {
@@ -136,18 +143,33 @@ pub async fn notes_list() -> Result<Vec<NoteSummary>> {
         let Ok(dir) = std::fs::read_dir(notes_dir()) else {
             return Ok(Vec::new());
         };
-        let mut out: Vec<NoteSummary> = dir
-            .filter_map(|e| e.ok())
-            .filter_map(|e| {
-                let path = e.path();
-                if path.extension()? != "json" {
-                    return None;
-                }
-                let id = path.file_stem()?.to_str()?.to_string();
-                note_path(&id).ok()?;
-                Some(summarize(&id, &read_note(&path).ok()?))
-            })
-            .collect();
+        let mut guard = LIST_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        let old = guard.take().unwrap_or_default();
+        let mut cache = HashMap::with_capacity(old.len());
+        for entry in dir.filter_map(|e| e.ok()) {
+            let path = entry.path();
+            if path.extension().is_none_or(|ext| ext != "json") {
+                continue;
+            }
+            let Some(id) = path.file_stem().and_then(|s| s.to_str()).map(str::to_string) else {
+                continue;
+            };
+            if note_path(&id).is_err() {
+                continue;
+            }
+            let Ok(meta) = entry.metadata() else { continue };
+            let (modified, len) = (meta.modified().unwrap_or(SystemTime::UNIX_EPOCH), meta.len());
+            let summary = match old.get(&id) {
+                Some((m, l, summary)) if *m == modified && *l == len => summary.clone(),
+                _ => match read_note(&path) {
+                    Ok(note) => summarize(&id, &note),
+                    Err(_) => continue,
+                },
+            };
+            cache.insert(id, (modified, len, summary));
+        }
+        let mut out: Vec<NoteSummary> = cache.values().map(|(_, _, s)| s.clone()).collect();
+        *guard = Some(cache);
         out.sort_by(|a, b| b.created_at.cmp(&a.created_at));
         Ok(out)
     })

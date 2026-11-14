@@ -566,6 +566,60 @@ Reuse these; do not write second versions of them.
   facts, a call in English with Spanish translation, a second «Jeff», a decoy
   campaign from 2025) and 17 phase 2 questions.
 
+### 2.7 Changes 2026-11-14
+
+- **«¿Cuál fue la última reunión?»** was searched by its words («última»,
+  «reunión») and gave 5 random notes; the model then described the oldest
+  and made up its date. Now «la última reunión» (and «the last meeting with
+  Jeff») gives the 5 newest notes as an overview, and the instructions say
+  to answer only about the newest one that is a meeting between people (the
+  newest note may be a video saved as a note). `query::refine` does it
+  without the model too (`LAST` words, no topic, no dates). Bench question
+  `all-last-meeting`, with a decoy video note (`video-ingles.json`).
+- **The instructions sent to the model are in English** (`query.rs`,
+  `all.rs`, `prompt.rs`): small models follow English instructions a little
+  better. Each prompt has an explicit rule to answer in the language of the
+  user's question; the query step must keep `terms` in the question's
+  language (plus the other language when they differ), or the keyword
+  search misses Spanish notes. Citations are now `[Note 2, mm:ss]` (Rust
+  and the UI accept both «Nota» and «Note»). Kept in Spanish on purpose:
+  «Persona N» labels and the note header date (`notes::span_line`, shared
+  with the summary). Not measured with the bench yet: run it and compare
+  with the Spanish version (git) before trusting it.
+- The model must copy each note's title and date from its header, never
+  work them out.
+- **Follow-ups about the meeting just answered** («¿me quedó alguna
+  tarea?», «en esta misma reunión») asked back «¿qué reunión?» twice. Now
+  the UI sends the notes of the last answer (`lastAnswerNotes`: the ones it
+  cited or named by title, else all) as `previousNoteIds`, and
+  `all::answer` uses them when the model would ask back or the question
+  points at the meeting (`query::points_back`), unless it gives dates.
+
+### 2.8 Known limit: the query corrections only know Spanish and English
+
+`query.rs` corrects the model's reading of the question with fixed word
+lists, each added after a real failure measured with the bench. They only
+cover Spanish and English; in any other language they do nothing and the
+model's reading stands as it is (worse, but it still answers):
+
+| Piece | What it does | The failure it fixes |
+|---|---|---|
+| `named_day`, `WEEKDAYS`, `NOT_THE_LAST` | «ayer», «el lunes» → the exact date | the model miscounted days |
+| `is_follow_up`, `SAYING` | «¿y qué dijo de…?» keeps the people before | the model lost who was meant |
+| `POINTING` | «este proyecto» with no context → ask back | the model asked back far too often |
+| `GENERIC` | drops «reunión», «nota», «proyecto» from topics | they match every note |
+| `LAST` | «la última reunión» → the newest notes | searched by its words (2.7) |
+
+Decided 2026-11-14: keep it this way while meetings are in Spanish or
+English. **If other languages matter later**, the plan is to have the model
+return language-neutral signals and keep the arithmetic in code:
+`"day": "today" | "yesterday" | "monday"… | null` (code works out the
+date), `"follow_up"`, `"points_back"` and `"last_meeting"` booleans. The
+Spanish/English lists stay as a backstop (model or list), so nothing that
+works now is lost. Cost: four more JSON fields (a few tokens) and a bench
+run before and after, with 2–3 questions added in a third language
+(French, say).
+
 ---
 
 ## 3. Finish (each phase)

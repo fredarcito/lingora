@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { t } from "@i18n";
 import { api, errorMessage } from "@utils/api";
-import { chatTitle, localDate, newChatId, newMessage, requestTurns } from "@utils/chat.js";
+import { chatTitle, lastAnswerNotes, localDate, newChatId, newMessage, requestTurns } from "@utils/chat.js";
 import { downloadSummaryModel, useSummaryModel } from "@hooks/useSummaryModel";
 import { notifySummarySource, useSummarySource } from "@hooks/useSummarySource";
 import { cloudRequest, hasNotesChatConsent, storeNotesChatConsent, storeSummarySource } from "@utils/summarySource.js";
@@ -97,7 +97,7 @@ export function useNotesChat({ translating }) {
     setError("");
     setStreaming("");
     try {
-      const answer = await api.notesChat(requestTurns(withQuestion.messages), localDate(now), cloud, noteIds, (piece) => setStreaming((s) => (s ?? "") + piece));
+      const answer = await api.notesChat(requestTurns(withQuestion.messages), localDate(now), cloud, noteIds, lastAnswerNotes(base.messages), (piece) => setStreaming((s) => (s ?? "") + piece));
       if (gen !== generation.current) return;
       /** @type {import("@utils/chat.js").AllChatMessage} */
       const reply = {

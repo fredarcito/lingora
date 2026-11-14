@@ -29,6 +29,13 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
+  /* Days off screen are neither laid out nor painted, so a long list scrolls
+     smoothly; they keep their last measured height. Paint containment clips
+     what overflows: the padding leaves room for the focus ring. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 260px;
+  padding: 4px;
+  margin: -4px;
 }
 
 /* Day separator: a line with the date centered in a pill. */

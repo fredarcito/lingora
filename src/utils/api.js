@@ -504,17 +504,19 @@ export const api = {
    * Answers the last message of `messages` from all the notes (the Chat
    * page): it picks the notes, and the answer arrives in pieces through
    * `onToken`. `today` is the local date (`localDate()`); `noteIds`, the notes
-   * the user chose for this question (they skip the choosing). With a
-   * `notice` nothing was asked to the model (the interface says why).
+   * the user chose for this question (they skip the choosing);
+   * `previousNoteIds`, the notes of the answer before (`lastAnswerNotes`), for
+   * a question that goes on about them. With a `notice` nothing was asked to
+   * the model (the interface says why).
    * @param {{ role: "user" | "assistant", text: string }[]} messages @param {string} today
    * @param {import("@utils/summarySource.js").CloudRequest | null} cloud @param {string[] | null} noteIds
-   * @param {(piece: string) => void} onToken
+   * @param {string[] | null} previousNoteIds @param {(piece: string) => void} onToken
    * @returns {Promise<NotesAnswer>}
    */
-  notesChat: (messages, today, cloud, noteIds, onToken) => {
+  notesChat: (messages, today, cloud, noteIds, previousNoteIds, onToken) => {
     const channel = new Channel();
     channel.onmessage = onToken;
-    return invoke("notes_chat", { messages, today, cloud, noteIds, onToken: channel });
+    return invoke("notes_chat", { messages, today, cloud, noteIds, previousNoteIds, onToken: channel });
   },
   /** The saved all-notes chats, most recently used first. @returns {Promise<{ id: string, title: string, updated_at: string }[]>} */
   chatsList: () => invoke("chats_list"),

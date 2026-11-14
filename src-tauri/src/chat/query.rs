@@ -2,6 +2,11 @@
 //! of question it is, its topic words, the people and dates it names. The
 //! model answers a small fixed JSON (`query_system`); this file builds that
 //! request and reads the answer. Pure: tested without the model.
+//!
+//! The corrections over the model's reading (`named_day`, `is_follow_up`,
+//! `refine` and their word lists) only know Spanish and English; in other
+//! languages the model's reading stands. Why, and the plan if that changes:
+//! docs/plan-chat.md §2.8.
 
 use super::{Role, Turn};
 use serde::Deserialize;
@@ -68,26 +73,28 @@ impl Query {
 pub fn query_system(today: &str) -> String {
     let year = today.get(0..4).filter(|_| is_date(today)).unwrap_or("2026");
     format!(
-        "Analizas una pregunta sobre las notas de reuniones del usuario para poder buscarlas. Hoy es {today}{weekday}.{calendar}\n\
-Responde solo con un objeto JSON en una línea, sin explicaciones ni Markdown, con estas claves:\n\
-{{\"kind\": \"detail\" | \"overview\" | \"clarify\", \"terms\": [...], \"people\": [...], \"from\": \"AAAA-MM-DD\" | null, \"to\": \"AAAA-MM-DD\" | null, \"latest\": número | null, \"ask\": texto | null}}\n\
-Reglas:\n\
-- \"detail\": busca un dato o un hecho, aunque no diga en qué reunión (el buscador encuentra la reunión por sus palabras). Es el caso normal.\n\
-- \"overview\": pide un resumen o un repaso de varias reuniones: de una persona, de un tema o de un periodo.\n\
-- \"clarify\": solo si no hay ninguna persona, tema ni fecha, o si se refiere a algo con \"este\", \"eso\", \"ella\"… y la conversación no dice qué es. Si la pregunta nombra a una persona, un tema o una fecha, nunca es \"clarify\".\n\
-- terms: las palabras clave del tema, sin nombres de personas, sin fechas y sin palabras como reunión, nota, resumen o proyecto; si el tema se dice distinto en español y en inglés, pon las dos.\n\
-- people: los nombres de personas de la pregunta (o de la conversación, si la pregunta se refiere a ellas). Un producto, proyecto o función no es una persona: va en terms.\n\
-- from y to: el periodo si la pregunta lo da (\"ayer\", \"la semana pasada\", \"en octubre\"); una semana va de lunes a domingo.\n\
-- latest: cuántas reuniones si pide \"las últimas N\"; {DEFAULT_LATEST} si dice \"las últimas\" sin número.\n\
-- ask: solo con \"clarify\", una pregunta corta en el idioma de la pregunta que diga qué falta.\n\
-Ejemplos:\n\
-\"¿Cuándo llega el pedido de sillas?\" → {{\"kind\":\"detail\",\"terms\":[\"pedido\",\"sillas\",\"order\",\"chairs\"],\"people\":[],\"from\":null,\"to\":null,\"latest\":null,\"ask\":null}}\n\
-\"¿Qué dijo Pablo del contrato en septiembre?\" → {{\"kind\":\"detail\",\"terms\":[\"contrato\",\"contract\"],\"people\":[\"Pablo\"],\"from\":\"{year}-09-01\",\"to\":\"{year}-09-30\",\"latest\":null,\"ask\":null}}\n\
-\"¿Y qué dijo del lanzamiento?\" (antes se hablaba de Jeff) → {{\"kind\":\"detail\",\"terms\":[\"lanzamiento\",\"launch\"],\"people\":[\"Jeff\"],\"from\":null,\"to\":null,\"latest\":null,\"ask\":null}}\n\
-\"Resume las últimas reuniones con Laura\" → {{\"kind\":\"overview\",\"terms\":[],\"people\":[\"Laura\"],\"from\":null,\"to\":null,\"latest\":{DEFAULT_LATEST},\"ask\":null}}\n\
-\"¿Qué se habló del rediseño de la web?\" → {{\"kind\":\"overview\",\"terms\":[\"rediseño\",\"web\",\"redesign\",\"website\"],\"people\":[],\"from\":null,\"to\":null,\"latest\":null,\"ask\":null}}\n\
-\"Hazme un resumen de todo\" → {{\"kind\":\"clarify\",\"terms\":[],\"people\":[],\"from\":null,\"to\":null,\"latest\":null,\"ask\":\"¿De qué periodo, o con quién?\"}}\n\
-\"¿Qué dijo ella?\" (sin conversación antes) → {{\"kind\":\"clarify\",\"terms\":[],\"people\":[],\"from\":null,\"to\":null,\"latest\":null,\"ask\":\"¿De quién hablas?\"}}",
+        "You analyze a question about the user's meeting notes so they can be searched. Today is {today}{weekday}.{calendar}\n\
+Reply only with a JSON object on one line, with no explanations and no Markdown, with these keys:\n\
+{{\"kind\": \"detail\" | \"overview\" | \"clarify\", \"terms\": [...], \"people\": [...], \"from\": \"YYYY-MM-DD\" | null, \"to\": \"YYYY-MM-DD\" | null, \"latest\": number | null, \"ask\": text | null}}\n\
+Rules:\n\
+- The question can be in any language (often Spanish). Read it in its own language.\n\
+- \"detail\": it looks for a fact, even if it doesn't say in which meeting (the search finds the meeting by its words). This is the usual case.\n\
+- \"overview\": it asks for a summary or a review of several meetings: of a person, a topic or a period.\n\
+- \"clarify\": only if there is no person, topic or date at all, or if it refers to something with \"this\", \"that\", \"she\" (\"este\", \"eso\", \"ella\"…) and the conversation doesn't say what it is. If the question names a person, a topic or a date, it is never \"clarify\".\n\
+- terms: the topic keywords, without people's names, dates or words like meeting, note, summary or project (reunión, nota, resumen, proyecto). Write them in the language of the question, never only translated; if the topic is said differently in Spanish and in English, give both.\n\
+- people: the names of people in the question (or in the conversation, if the question refers to them). A product, project or feature is not a person: it goes in terms.\n\
+- from and to: the period, if the question gives one (\"ayer\", \"la semana pasada\", \"en octubre\", \"last week\"); a week runs from Monday to Sunday.\n\
+- latest: how many meetings, if it asks for \"the last N\" (\"las últimas N\"); {DEFAULT_LATEST} if it says \"the last ones\" without a number, or \"the last meeting\" (\"la última reunión\"): the real last one is picked among them.\n\
+- ask: only with \"clarify\", a short question that says what is missing, always in the language the user's question is written in.\n\
+Examples:\n\
+\"When does the chair order arrive?\" → {{\"kind\":\"detail\",\"terms\":[\"order\",\"chairs\",\"pedido\",\"sillas\"],\"people\":[],\"from\":null,\"to\":null,\"latest\":null,\"ask\":null}}\n\
+\"What did Pablo say about the contract in September?\" → {{\"kind\":\"detail\",\"terms\":[\"contract\",\"contrato\"],\"people\":[\"Pablo\"],\"from\":\"{year}-09-01\",\"to\":\"{year}-09-30\",\"latest\":null,\"ask\":null}}\n\
+\"And what did he say about the launch?\" (Jeff was being discussed before) → {{\"kind\":\"detail\",\"terms\":[\"launch\",\"lanzamiento\"],\"people\":[\"Jeff\"],\"from\":null,\"to\":null,\"latest\":null,\"ask\":null}}\n\
+\"What was the last meeting?\" → {{\"kind\":\"overview\",\"terms\":[],\"people\":[],\"from\":null,\"to\":null,\"latest\":{DEFAULT_LATEST},\"ask\":null}}\n\
+\"Summarize the last meetings with Laura\" → {{\"kind\":\"overview\",\"terms\":[],\"people\":[\"Laura\"],\"from\":null,\"to\":null,\"latest\":{DEFAULT_LATEST},\"ask\":null}}\n\
+\"What was said about the website redesign?\" → {{\"kind\":\"overview\",\"terms\":[\"website\",\"redesign\",\"web\",\"rediseño\"],\"people\":[],\"from\":null,\"to\":null,\"latest\":null,\"ask\":null}}\n\
+\"Give me a summary of everything\" → {{\"kind\":\"clarify\",\"terms\":[],\"people\":[],\"from\":null,\"to\":null,\"latest\":null,\"ask\":\"Of which period, or with whom?\"}}\n\
+\"What did she say?\" (no conversation before) → {{\"kind\":\"clarify\",\"terms\":[],\"people\":[],\"from\":null,\"to\":null,\"latest\":null,\"ask\":\"Who do you mean?\"}}",
         weekday = weekday(today).map(|w| format!(" ({w})")).unwrap_or_default(),
         calendar = calendar(today),
     )
@@ -97,7 +104,7 @@ Ejemplos:\n\
 /// «el lunes pasado» or «la semana pasada» need no arithmetic.
 const CALENDAR_DAYS: i64 = 14;
 
-/// « Días anteriores: jueves 2026-11-12, miércoles 2026-11-11…». The model
+/// « Previous days: Thursday 2026-11-12, Wednesday 2026-11-11…». The model
 /// got the date of «el lunes» wrong (it said the 10th, a Tuesday): it reads
 /// a date better than it counts days.
 fn calendar(today: &str) -> String {
@@ -108,7 +115,7 @@ fn calendar(today: &str) -> String {
     if days.is_empty() {
         String::new()
     } else {
-        format!(" Días anteriores: {}.", days.join(", "))
+        format!(" Previous days: {}.", days.join(", "))
     }
 }
 
@@ -213,6 +220,11 @@ const GENERIC: &[&str] = &[
     "proyectos", "tema", "temas", "meeting", "meetings", "note", "notes", "call", "calls", "summary", "project", "projects", "topic",
 ];
 
+/// «La última reunión», «the last meeting»: the newest notes, not the ones
+/// with these words. The model only knew «las últimas N» and searched
+/// «¿cuál fue la última reunión?» by its words (2026-11-14).
+const LAST: &[&str] = &["ultima", "ultimo", "ultimas", "ultimos", "reciente", "recientes", "last", "latest", "recent", "newest"];
+
 /// Words that point to something said before («este proyecto», «ella»).
 /// Not «él», «he» or «it»: without accents «él» is the article «el», «he» is
 /// also Spanish («he hablado») and «it» is in most English questions.
@@ -220,6 +232,25 @@ const POINTING: &[&str] = &[
     "este", "esta", "esto", "estos", "estas", "ese", "esa", "eso", "esos", "esas", "aquel", "aquella", "aquello", "ella", "ellos", "ellas",
     "this", "that", "these", "those", "she", "her", "him", "they", "them",
 ];
+
+/// «Mismo», «ahí»: with a pointing word, «esta misma reunión».
+const SAME: &[&str] = &["mismo", "misma", "ahi", "alli", "same"];
+/// What a pointing word may point at for it to be the meeting just answered.
+const MEETING: &[&str] = &["reunion", "llamada", "conversacion", "nota", "meeting", "call", "conversation", "note"];
+
+/// Whether the question is about the meeting of the answer before: «¿y en
+/// esa reunión?», «en esta misma reunión», «¿qué más se dijo ahí?», «in that
+/// meeting». A pointing word must come right before the meeting (one word
+/// may sit between, «esa misma reunión»), so «¿cuándo es la demo de esta
+/// app?» is not one.
+pub fn points_back(question: &str) -> bool {
+    let w = super::search::words(question);
+    let is = |list: &[&str], i: usize| w.get(i).is_some_and(|x| list.contains(&x.as_str()));
+    (0..w.len()).any(|i| {
+        let pointing = is(POINTING, i) || is(SAME, i);
+        (matches!(w[i].as_str(), "ahi" | "alli")) || (pointing && (is(MEETING, i + 1) || (is(SAME, i + 1) && is(MEETING, i + 2))))
+    })
+}
 
 /// Verbs of saying, as `words` leaves them: «¿qué dijo de combo?» asks
 /// about someone, who was named before if not now.
@@ -267,8 +298,17 @@ pub fn carried_people(previous: &str, names: &[String]) -> Vec<String> {
 /// (docs/plan-chat.md §2.2): a question that does is answered, even if the
 /// model hesitated.
 pub fn refine(mut q: Query, question: &str, has_history: bool) -> Query {
-    let generic = |t: &String| super::search::words(t).iter().all(|w| GENERIC.contains(&w.as_str()));
+    let generic = |t: &String| super::search::words(t).iter().all(|w| GENERIC.contains(&w.as_str()) || LAST.contains(&w.as_str()));
     q.terms.retain(|t| !generic(t));
+    // «¿Cuál fue la última reunión (con Jeff)?»: no topic, but «la última».
+    // The newest few go as an overview and the model picks the last real
+    // meeting among them (a video saved as a note is newer, but not one).
+    let asks_last = super::search::words(question).iter().any(|w| LAST.contains(&w.as_str()));
+    if asks_last && q.terms.is_empty() && q.latest.is_none() && q.from.is_none() && q.to.is_none() {
+        q.kind = Kind::Overview;
+        q.latest = Some(DEFAULT_LATEST);
+        q.ask = None;
+    }
     if q.kind == Kind::Clarify {
         let words = super::search::words(question);
         let points = !has_history && words.iter().any(|w| POINTING.contains(&w.as_str()));
@@ -287,15 +327,15 @@ pub fn query_turns(turns: &[Turn]) -> Vec<Turn> {
     let mut text = String::new();
     let recent = &before[before.len().saturating_sub(CONTEXT_TURNS)..];
     if !recent.is_empty() {
-        text.push_str("Conversación hasta ahora:\n");
+        text.push_str("Conversation so far:\n");
         for t in recent {
-            let who = if t.role == Role::User { "Usuario" } else { "Asistente" };
+            let who = if t.role == Role::User { "User" } else { "Assistant" };
             let said: String = t.text.chars().take(CONTEXT_CHARS).collect();
             text.push_str(&format!("{who}: {}\n", said.replace('\n', " ")));
         }
         text.push('\n');
     }
-    text.push_str(&format!("Pregunta: {question}"));
+    text.push_str(&format!("Question: {question}"));
     vec![Turn { role: Role::User, text }]
 }
 
@@ -332,7 +372,7 @@ pub fn is_date(s: &str) -> bool {
         && b.iter().enumerate().all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
 }
 
-/// The day of the week of a `YYYY-MM-DD` date, in Spanish (the instructions are in Spanish).
+/// The day of the week of a `YYYY-MM-DD` date, in English (the instructions are in English).
 fn weekday(date: &str) -> Option<&'static str> {
     if !is_date(date) {
         return None;
@@ -343,7 +383,7 @@ fn weekday(date: &str) -> Option<&'static str> {
     const T: [i64; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
     let y = if m < 3 { y - 1 } else { y };
     let day = (y + y / 4 - y / 100 + y / 400 + T.get((m - 1) as usize)? + d).rem_euclid(7);
-    Some(["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"][day as usize])
+    Some(["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][day as usize])
 }
 
 #[cfg(test)]
@@ -409,11 +449,41 @@ mod tests {
     }
 
     #[test]
+    fn pointing_back_at_the_meeting_just_answered() {
+        assert!(points_back("si en esta misma reunion"));
+        assert!(points_back("¿Y qué dijo Ana en esa reunión?"));
+        assert!(points_back("¿Qué más se dijo ahí?"));
+        assert!(points_back("Any tasks for me in that meeting?"));
+        assert!(!points_back("¿Cuándo es la demo de esta app?"));
+        assert!(!points_back("¿Me quedó alguna tarea?"));
+        assert!(!points_back("Resume la reunión de ayer"));
+    }
+
+    #[test]
+    fn the_last_meeting_is_the_newest_notes() {
+        let detail = |terms: &[&str], people: &[&str]| Query {
+            terms: terms.iter().map(|t| t.to_string()).collect(),
+            people: people.iter().map(|p| p.to_string()).collect(),
+            ..Query::fallback()
+        };
+        // Read as a search for «última»: the newest notes instead.
+        let q = refine(detail(&["última"], &[]), "¿Cuál fue la última reunión?", false);
+        assert_eq!((q.kind, q.latest), (Kind::Overview, Some(DEFAULT_LATEST)));
+        assert!(q.terms.is_empty());
+        let q = refine(detail(&[], &["Jeff"]), "What was my last meeting with Jeff?", false);
+        assert_eq!((q.kind, q.latest, q.people.len()), (Kind::Overview, Some(DEFAULT_LATEST), 1));
+        // With a topic or a period, the words or the dates choose.
+        assert_eq!(refine(detail(&["presupuesto"], &[]), "¿Qué fue lo último del presupuesto?", false).kind, Kind::Detail);
+        let october = Query { from: Some("2026-10-01".into()), to: Some("2026-10-31".into()), ..detail(&[], &[]) };
+        assert_eq!(refine(october, "¿Cuál fue la última reunión de octubre?", false).latest, None);
+    }
+
+    #[test]
     fn the_system_has_today_and_its_weekday() {
-        assert!(query_system("2026-11-13").contains("Hoy es 2026-11-13 (viernes)"));
-        assert_eq!(weekday("2026-11-16"), Some("lunes"));
-        assert_eq!(weekday("2024-02-29"), Some("jueves"));
-        assert!(query_system("raro").contains("Hoy es raro."));
+        assert!(query_system("2026-11-13").contains("Today is 2026-11-13 (Friday)"));
+        assert_eq!(weekday("2026-11-16"), Some("Monday"));
+        assert_eq!(weekday("2024-02-29"), Some("Thursday"));
+        assert!(query_system("raro").contains("Today is raro."));
         assert!(query_system("2027-01-02").contains("\"from\":\"2027-09-01\""));
     }
 
@@ -425,8 +495,8 @@ mod tests {
         assert_eq!(shift("2027-01-02", -3).as_deref(), Some("2026-12-30"));
         assert_eq!(shift("raro", 1), None);
         // The calendar agrees with `weekday`.
-        assert!(query_system("2026-11-13").contains("Días anteriores: jueves 2026-11-12, miércoles 2026-11-11, martes 2026-11-10, lunes 2026-11-09,"));
-        assert!(query_system("2026-11-13").contains("viernes 2026-10-30."));
+        assert!(query_system("2026-11-13").contains("Previous days: Thursday 2026-11-12, Wednesday 2026-11-11, Tuesday 2026-11-10, Monday 2026-11-09,"));
+        assert!(query_system("2026-11-13").contains("Friday 2026-10-30."));
     }
 
     #[test]
@@ -469,9 +539,9 @@ mod tests {
         let turns = vec![turn(Role::User, "¿Qué dijo Jeff del proyecto Atlas?"), turn(Role::Assistant, "Que va con retraso."), turn(Role::User, "¿Y Ana?")];
         let sent = query_turns(&turns);
         assert_eq!(sent.len(), 1);
-        assert!(sent[0].text.contains("Usuario: ¿Qué dijo Jeff del proyecto Atlas?"));
-        assert!(sent[0].text.contains("Asistente: Que va con retraso."));
-        assert!(sent[0].text.ends_with("Pregunta: ¿Y Ana?"));
-        assert_eq!(query_turns(&turns[..1])[0].text, "Pregunta: ¿Qué dijo Jeff del proyecto Atlas?");
+        assert!(sent[0].text.contains("User: ¿Qué dijo Jeff del proyecto Atlas?"));
+        assert!(sent[0].text.contains("Assistant: Que va con retraso."));
+        assert!(sent[0].text.ends_with("Question: ¿Y Ana?"));
+        assert_eq!(query_turns(&turns[..1])[0].text, "Question: ¿Qué dijo Jeff del proyecto Atlas?");
     }
 }

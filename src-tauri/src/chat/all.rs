@@ -51,20 +51,24 @@ const CLOUD_BUDGET_CHARS: usize = 120_000;
 /// A cited time this close (seconds) to a paragraph given counts as from it.
 const CITE_SLACK_SECS: f64 = 30.0;
 
-const INSTRUCTIONS: &str = "Eres un asistente que responde preguntas sobre las notas de reuniones del usuario. \
-Abajo tienes algunas de sus notas, numeradas (Nota 1, Nota 2…), elegidas para esta pregunta. \
-Responde solo con lo que aparece en ellas; si la respuesta no está, dilo claramente en vez de suponerla. \
-Responde siempre en el idioma en que está escrita la pregunta, de forma breve y directa, con Markdown sencillo (sin tablas). \
-Di de qué reunión sale cada dato (por su título o su fecha) y no mezcles datos de reuniones distintas como si fueran de una sola; \
-si algo aparece en varias, dilo. \
-Cuando cites algo que se dijo, indica la nota y el momento con el formato [Nota 2, mm:ss]; \
-cita solo los pocos momentos que respaldan lo que dices, junto a lo que dices, nunca una lista de citas sueltas. \
-Si el mensaje no es una pregunta, responde con lo que dicen las notas sobre eso. \
-Los números de nota valen solo para esta pregunta. \
-Si aparecen etiquetas \"Persona N\", úsalas tal cual.";
+const INSTRUCTIONS: &str = "You answer questions about the user's meeting notes. \
+Below are some of their notes, numbered (Note 1, Note 2…), chosen for this question. \
+Answer only with what is in them; if the answer is not there, say so clearly instead of guessing. \
+Always answer in the language the user's question is written in (usually Spanish), never in the language of these instructions, \
+and even if the notes are in another language. Be brief and direct, with simple Markdown (no tables). \
+Say which meeting each fact comes from (by its title or its date, copied from its note's header, never worked out) and don't mix facts \
+from different meetings as if they were from one; if something appears in several, say so. \
+When you cite something that was said, give the note and the moment in the format [Note 2, mm:ss], \
+always with the note number, never a bare [mm:ss], even if the answer is about a single note; \
+cite only the few moments that back what you say, next to what you say, never a list of loose citations. \
+If the message is not a question, answer with what the notes say about it. \
+Note numbers are valid only for this question. \
+If labels like \"Persona N\" appear, use them as they are.";
 
-const OVERVIEW: &str = "\nEs una pregunta sobre varias reuniones: tienes sus resúmenes, de la más antigua a la más reciente. \
-Organiza la respuesta por reunión o por tema, y señala lo que cambió de una a otra.";
+const OVERVIEW: &str = "\nThis is a question about several meetings: you have their summaries, from oldest to newest. \
+Organize the answer by meeting or by topic, and point out what changed from one to the next. \
+If the question asks for the last meeting (singular), answer only about the newest one that is a meeting between people, \
+not a video, a class or a recording of a single person, and give its title and date exactly as in its header.";
 
 /// A note the answer used, for its source chip.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -387,17 +391,17 @@ fn note_block(n: usize, id: &str, note: &Value, matched: &[usize], overview: boo
     let starts: Vec<f64> = paras.iter().map(|p| p[0].get("t").and_then(Value::as_f64).unwrap_or(0.0)).collect();
     let last_t = sentences.last().and_then(|s| s.get("t")).and_then(Value::as_f64).unwrap_or(0.0);
     let end_of = |i: usize| starts.get(i + 1).copied().unwrap_or(last_t);
-    let shown_title = if title.trim().is_empty() { "(sin título)".to_string() } else { title.clone() };
+    let shown_title = if title.trim().is_empty() { "(untitled)".to_string() } else { title.clone() };
 
-    let mut text = format!("Nota {n}: «{shown_title}» · {}\n", span_line(note));
+    let mut text = format!("Note {n}: «{shown_title}» · {}\n", span_line(note));
     let names = crate::notes::speaker_names(note);
     if !names.is_empty() {
-        text.push_str(&format!("Personas: {}\n", names.join(", ")));
+        text.push_str(&format!("People: {}\n", names.join(", ")));
     }
     let summary = note.pointer("/summary/text").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
     let mut spans = Vec::new();
     if let Some(s) = summary {
-        text.push_str(&format!("Resumen (hecho antes; lo que dice la transcripción manda):\n{s}\n"));
+        text.push_str(&format!("Summary (made earlier; what the transcript says prevails):\n{s}\n"));
         // A summary can cite any moment of its note.
         spans.push((0.0, last_t + CITE_SLACK_SECS));
     }
@@ -406,7 +410,7 @@ fn note_block(n: usize, id: &str, note: &Value, matched: &[usize], overview: boo
         return Block { used, text, spans };
     }
     if overview {
-        text.push_str("(Esta reunión no tiene resumen.)\n");
+        text.push_str("(This meeting has no summary.)\n");
     }
 
     let texts: Vec<String> = paras.iter().map(|p| paragraph_text(note, p, false)).collect();
@@ -440,7 +444,7 @@ fn note_block(n: usize, id: &str, note: &Value, matched: &[usize], overview: boo
         return Block { used, text, spans };
     }
     let all = chosen.len() == texts.len();
-    text.push_str(if all { "Transcripción:\n" } else { "Fragmentos de la transcripción (los saltos van marcados con […]):\n" });
+    text.push_str(if all { "Transcript:\n" } else { "Transcript excerpts (gaps are marked with […]):\n" });
     let mut previous: Option<usize> = None;
     for &i in &chosen {
         if previous.map_or(i != 0, |p| p + 1 != i) {
@@ -479,12 +483,12 @@ fn system(blocks: &[Block], overview: bool, today: &str, period: (Option<&str>, 
         out.push_str(OVERVIEW);
     }
     if query::is_date(today) {
-        out.push_str(&format!("\nHoy es {today}."));
+        out.push_str(&format!("\nToday is {today}."));
     }
     match period {
-        (Some(from), Some(to)) => out.push_str(&format!(" Las notas de abajo son las del periodo que pide la pregunta: del {from} al {to}.")),
-        (Some(from), None) => out.push_str(&format!(" Las notas de abajo son las del periodo que pide la pregunta: desde el {from}.")),
-        (None, Some(to)) => out.push_str(&format!(" Las notas de abajo son las del periodo que pide la pregunta: hasta el {to}.")),
+        (Some(from), Some(to)) => out.push_str(&format!(" The notes below are those of the period the question asks for: from {from} to {to}.")),
+        (Some(from), None) => out.push_str(&format!(" The notes below are those of the period the question asks for: from {from} on.")),
+        (None, Some(to)) => out.push_str(&format!(" The notes below are those of the period the question asks for: up to {to}.")),
         (None, None) => {}
     }
     for b in blocks {
@@ -535,6 +539,61 @@ fn find_citations(text: &str) -> Vec<(Option<usize>, Option<f64>)> {
     out
 }
 
+/// A bare `[mm:ss]` with several notes, written as `[Note N, mm:ss]` when it
+/// can be told whose: the one note whose given stretches hold that time; if
+/// several hold it, the note the answer's other citations point to most (an
+/// answer about one meeting that forgot the note number). Left bare otherwise.
+/// The model wrote bare times after the format said `[Note N, mm:ss]` (2026-11-14).
+fn resolve_bare_times(text: &str, blocks: &[Block]) -> String {
+    if blocks.len() < 2 {
+        return text.to_string();
+    }
+    let holders = |t: f64| -> Vec<usize> {
+        blocks.iter().enumerate().filter(|(_, b)| b.spans.iter().any(|(a, z)| t >= *a && t <= *z)).map(|(i, _)| i + 1).collect()
+    };
+    let mut votes = vec![0usize; blocks.len() + 1];
+    for (n, at) in find_citations(text) {
+        let n = match (n, at) {
+            (Some(n), _) => Some(n),
+            (None, Some(t)) => match holders(t).as_slice() {
+                [one] => Some(*one),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some(v) = n.and_then(|n| votes.get_mut(n)) {
+            *v += 1;
+        }
+    }
+    let max = votes.iter().copied().max().unwrap_or(0);
+    let top: Vec<usize> = (1..votes.len()).filter(|&i| max > 0 && votes[i] == max).collect();
+    let main = if let [one] = top.as_slice() { Some(*one) } else { None };
+
+    let mut out = String::with_capacity(text.len() + 32);
+    let mut rest = text;
+    while let Some(open) = rest.find('[') {
+        out.push_str(&rest[..open]);
+        let after = &rest[open + 1..];
+        let Some(close) = after.find(']') else {
+            out.push_str(&rest[open..]);
+            return out;
+        };
+        let inside = after[..close].trim();
+        let whose = clock_secs(inside).and_then(|t| match holders(t).as_slice() {
+            [] => None,
+            [one] => Some(*one),
+            several => main.filter(|m| several.contains(m)),
+        });
+        match whose {
+            Some(n) => out.push_str(&format!("[Note {n}, {inside}]")),
+            None => out.push_str(&rest[open..open + close + 2]),
+        }
+        rest = &after[close + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// The citations that match what was given, and how many don't. A bare time
 /// counts only when there was one note.
 fn check_citations(text: &str, blocks: &[Block]) -> (Vec<Citation>, usize) {
@@ -581,9 +640,19 @@ async fn complete(cloud: Option<(&Cloud, &str)>, system: String, turns: Vec<Turn
 
 /// Answers the last message of `turns` (the question) from the notes in
 /// `dir`. `today` is the user's local date (`2026-11-13`); `note_ids`, the
-/// notes the user chose for it (they skip the choosing). The answer goes to
-/// `on_token` as it is written. The command and the bench both come here.
-pub async fn answer(dir: PathBuf, turns: Vec<Turn>, today: &str, cloud: Option<(&Cloud, &str)>, note_ids: Option<Vec<String>>, on_token: OnToken) -> Result<AllAnswer> {
+/// notes the user chose for it (they skip the choosing); `previous`, the
+/// notes of the answer before, for a question that goes on about them. The
+/// answer goes to `on_token` as it is written. The command and the bench
+/// both come here.
+pub async fn answer(
+    dir: PathBuf,
+    turns: Vec<Turn>,
+    today: &str,
+    cloud: Option<(&Cloud, &str)>,
+    note_ids: Option<Vec<String>>,
+    previous: Vec<String>,
+    on_token: OnToken,
+) -> Result<AllAnswer> {
     prompt::question(&turns)?;
 
     // 1. What the question asks for.
@@ -598,6 +667,21 @@ pub async fn answer(dir: PathBuf, turns: Vec<Turn>, today: &str, cloud: Option<(
     let question = turns.last().map_or("", |t| t.text.as_str());
     let q = query::refine(query::pin_named_day(q, question, today), question, turns.len() > 1);
     tracing::info!("chat: pregunta {:?}, temas {:?}, personas {:?}, {:?}–{:?}", q.kind, q.terms, q.people, q.from, q.to);
+    // «¿Me quedó alguna tarea?», «en esta misma reunión» after an answer:
+    // about the notes of that answer, instead of asking back which meeting
+    // (2026-11-14). Not with dates: «¿y ayer?» chooses its own.
+    let goes_on = note_ids.is_none()
+        && !previous.is_empty()
+        && turns.len() > 1
+        && q.from.is_none()
+        && q.to.is_none()
+        && (q.kind == Kind::Clarify || query::points_back(question));
+    let (q, note_ids) = if goes_on {
+        tracing::info!("chat: sigue con las notas de la respuesta anterior: {previous:?}");
+        (Query { kind: Kind::Detail, ask: None, ..q }, Some(previous))
+    } else {
+        (q, note_ids)
+    };
 
     // 2. Which notes, and the context from them.
     let asked = prompt::search_query(&turns);
@@ -658,6 +742,7 @@ pub async fn answer(dir: PathBuf, turns: Vec<Turn>, today: &str, cloud: Option<(
 
     // 3. The answer, and its citations checked.
     let text = complete(cloud, system(&blocks, overview, today, (period.0.as_deref(), period.1.as_deref())), turns, false, on_token).await?;
+    let text = resolve_bare_times(&text, &blocks);
     let (citations, invented) = check_citations(&text, &blocks);
     if invented > 0 {
         tracing::warn!("chat: {invented} citas a algo que no se le dio");
@@ -843,23 +928,23 @@ mod tests {
         let lines: Vec<(f64, i64, &str)> = (0..10).map(|i| (i as f64 * 60.0, (i % 2) as i64, "una frase de relleno bastante larga para ocupar sitio")).collect();
         let n = note("2026-11-03_10-00-00", "Larga", &["Ana"], None, &lines);
         let block = note_block(1, "f", &n, &[5], false, 400);
-        assert!(block.text.starts_with("Nota 1: «Larga» · 3 nov 2026 · 10:00"));
-        assert!(block.text.contains("Fragmentos") && block.text.contains("[…]"));
+        assert!(block.text.starts_with("Note 1: «Larga» · 3 nov 2026 · 10:00"));
+        assert!(block.text.contains("excerpts") && block.text.contains("[…]"));
         // Paragraph 5 starts at 05:00 with 04:00 and 06:00 around it.
         assert!(block.text.contains("[04:00]") && block.text.contains("[05:00]") && block.text.contains("[06:00]"));
         assert!(!block.text.contains("[00:00]"));
         // Everything fits: the whole transcript, no jumps.
         let whole = note_block(1, "f", &n, &[5], false, 100_000);
-        assert!(whole.text.contains("Transcripción:") && !whole.text.contains("[…]"));
+        assert!(whole.text.contains("Transcript:") && !whole.text.contains("[…]"));
     }
 
     #[test]
     fn an_overview_gives_the_summary_only() {
         let n = note("2026-11-03_10-00-00", "Presupuesto", &["Ana"], Some("Ana propone quince mil."), &[(24.0, 1, "Propongo quince mil.")]);
         let block = note_block(2, "f", &n, &[], true, 10_000);
-        assert!(block.text.contains("Resumen") && !block.text.contains("[00:24]"));
+        assert!(block.text.contains("Summary") && !block.text.contains("[00:24]"));
         let bare = note("2026-11-03_10-00-00", "Sin", &[], None, &[(24.0, 1, "Propongo quince mil.")]);
-        assert!(note_block(1, "f", &bare, &[], true, 10_000).text.contains("no tiene resumen"));
+        assert!(note_block(1, "f", &bare, &[], true, 10_000).text.contains("has no summary"));
     }
 
     #[test]
@@ -884,15 +969,38 @@ mod tests {
     }
 
     #[test]
+    fn bare_times_get_their_note_when_it_can_be_told() {
+        let used = |n| UsedNote { n, id: String::new(), title: String::new(), date: String::new() };
+        // Note 1 is five minutes long, note 2 fourteen.
+        let blocks = vec![
+            Block { used: used(1), text: String::new(), spans: vec![(0.0, 330.0)] },
+            Block { used: used(2), text: String::new(), spans: vec![(0.0, 860.0)] },
+        ];
+        // 06:06 and 09:40 can only be note 2; 02:50 fits both and goes with them.
+        let text = "Combo [02:50]. S3 [06:06]. Dismiss [09:40]. Fuera [20:00]. [Nota 1, 00:10]";
+        assert_eq!(
+            resolve_bare_times(text, &blocks),
+            "Combo [Note 2, 02:50]. S3 [Note 2, 06:06]. Dismiss [Note 2, 09:40]. Fuera [20:00]. [Nota 1, 00:10]"
+        );
+        // Fits both: with the note the others cite, else (none, or a tie) left bare.
+        assert_eq!(resolve_bare_times("a [02:50] b [Note 1, 00:10]", &blocks), "a [Note 1, 02:50] b [Note 1, 00:10]");
+        assert_eq!(resolve_bare_times("solo [02:50]", &blocks), "solo [02:50]");
+        assert_eq!(resolve_bare_times("[02:50] [Note 1, 00:10] [Note 2, 00:20]", &blocks), "[02:50] [Note 1, 00:10] [Note 2, 00:20]");
+        // One note: nothing to tell apart.
+        assert_eq!(resolve_bare_times("[02:50]", &blocks[..1]), "[02:50]");
+        assert_eq!(resolve_bare_times("sin cerrar [02:5", &blocks), "sin cerrar [02:5");
+    }
+
+    #[test]
     fn the_system_numbers_the_notes() {
         let n = note("2026-11-03_10-00-00", "Presupuesto", &["Ana"], None, &[(24.0, 1, "Propongo quince mil.")]);
         let b = note_block(1, "f", &n, &[], false, 10_000);
         let s = system(&[b], false, "2026-11-13", (None, None));
-        assert!(s.starts_with(INSTRUCTIONS) && s.contains("Hoy es 2026-11-13.") && s.contains("---\nNota 1: «Presupuesto»"));
+        assert!(s.starts_with(INSTRUCTIONS) && s.contains("Today is 2026-11-13.") && s.contains("---\nNote 1: «Presupuesto»"));
         assert!(!s.contains("periodo"));
         let empty = system(&[], true, "x", (None, None));
-        assert!(empty.contains("varias reuniones") && !empty.contains("Hoy es"));
-        assert!(system(&[], false, "2026-11-13", (Some("2026-11-09"), Some("2026-11-15"))).contains("del 2026-11-09 al 2026-11-15"));
+        assert!(empty.contains("several meetings") && !empty.contains("Today is"));
+        assert!(system(&[], false, "2026-11-13", (Some("2026-11-09"), Some("2026-11-15"))).contains("from 2026-11-09 to 2026-11-15"));
     }
 
     /// 1,000 notes of half an hour: how long building and asking take. By

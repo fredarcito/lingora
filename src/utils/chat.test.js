@@ -8,6 +8,7 @@ import {
   homeSuggestions,
   seededRandom,
   isCheckedCitation,
+  lastAnswerNotes,
   localDate,
   messageTime,
   newChatId,
@@ -287,5 +288,30 @@ describe("seededRandom", () => {
       expect(x).toBeGreaterThanOrEqual(0);
       expect(x).toBeLessThan(1);
     }
+  });
+});
+
+describe("lastAnswerNotes", () => {
+  const note = (n, id, title) => ({ n, id, title, date: "2026-11-09" });
+  const notes = [note(1, "a", "Notas del 5 nov, 18:01"), note(2, "b", "Notas del 9 nov, 16:01"), note(3, "c", "Vídeo")];
+  const user = { role: "user", text: "¿Cuál fue la última reunión?", at: "" };
+
+  it("is null with no answer that had notes", () => {
+    expect(lastAnswerNotes([user])).toBeNull();
+    expect(lastAnswerNotes([user, { role: "assistant", text: "¿De quién hablas?", at: "", notice: "clarify" }])).toBeNull();
+  });
+
+  it("keeps the notes the answer cited or named, else all", () => {
+    const named = { role: "assistant", text: "Fue la reunión «Notas del 9 nov, 16:01».", at: "", notes, citations: [] };
+    expect(lastAnswerNotes([user, named])).toEqual(["b"]);
+    const cited = { ...named, text: "Combo sale el jueves [Note 1, 02:10].", citations: [{ n: 1, at: 130 }] };
+    expect(lastAnswerNotes([user, cited])).toEqual(["a"]);
+    expect(lastAnswerNotes([user, { ...named, text: "Hablaron de Combo." }])).toEqual(["a", "b", "c"]);
+  });
+
+  it("skips a question asked back after the answer", () => {
+    const named = { role: "assistant", text: "«Notas del 9 nov, 16:01»", at: "", notes, citations: [] };
+    const back = { role: "assistant", text: "¿Qué tarea?", at: "", notice: "clarify" };
+    expect(lastAnswerNotes([user, named, user, back])).toEqual(["b"]);
   });
 });

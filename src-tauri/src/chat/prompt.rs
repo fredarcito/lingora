@@ -16,14 +16,15 @@ use serde_json::Value;
 /// instructions in every question of a chat, so what was read is reused.
 const HISTORY_RESERVE: usize = 2_500;
 
-const INSTRUCTIONS: &str = "Eres un asistente que responde preguntas sobre una conversación transcrita. \
-Responde solo con lo que aparece en la transcripción; si la respuesta no está, dilo claramente en vez de suponerla. \
-Responde siempre en el idioma en que está escrita la pregunta, aunque la conversación esté en otro, de forma breve y directa, con Markdown sencillo (sin tablas). \
-Cuando cites algo que se dijo, indica el momento con el formato [mm:ss]. \
-Si aparecen etiquetas \"Persona N\", úsalas tal cual.";
+const INSTRUCTIONS: &str = "You answer questions about a transcribed conversation. \
+Answer only with what is in the transcript; if the answer is not there, say so clearly instead of guessing. \
+Always answer in the language the user's question is written in (usually Spanish), never in the language of these instructions, \
+and even if the conversation is in another language. Be brief and direct, with simple Markdown (no tables). \
+When you cite something that was said, give the moment in the format [mm:ss]. \
+If labels like \"Persona N\" appear, use them as they are.";
 
-const EXCERPTS_ONLY: &str = "\nSolo tienes fragmentos de la conversación, los más relacionados con la pregunta; \
-los saltos van marcados con […]. Si la respuesta puede estar en una parte que no ves, dilo.";
+const EXCERPTS_ONLY: &str = "\nYou only have excerpts of the conversation, the ones most related to the question; \
+gaps are marked with […]. If the answer may be in a part you don't see, say so.";
 
 /// What goes in the instructions as the conversation.
 pub enum Body<'a> {
@@ -46,32 +47,32 @@ pub fn chat_system(note: &Value, body: &Body) -> String {
     out.push_str("\n\n---\n");
     let title = str_field(note, "title");
     if !title.is_empty() {
-        out.push_str(&format!("Título: {title}\n"));
+        out.push_str(&format!("Title: {title}\n"));
     }
     let span = span_line(note);
     if !span.is_empty() {
-        out.push_str(&format!("Fecha: {span}\n"));
+        out.push_str(&format!("Date: {span}\n"));
     }
     let names = speaker_names(note);
     if !names.is_empty() {
-        out.push_str(&format!("Personas: {}\n", names.join(", ")));
+        out.push_str(&format!("People: {}\n", names.join(", ")));
     }
     if let Some(summary) = note.pointer("/summary/text").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) {
-        out.push_str(&format!("\nResumen hecho antes (puede omitir detalles; lo que dice la transcripción manda):\n{}\n", summary.trim()));
+        out.push_str(&format!("\nSummary made earlier (it may leave out details; what the transcript says prevails):\n{}\n", summary.trim()));
     }
     if summary_with_notes(note) {
         let notes = user_notes(note);
         if !notes.is_empty() {
-            out.push_str("\nNotas que escribió el usuario:\n");
+            out.push_str("\nNotes the user wrote:\n");
             for (t, text) in notes {
                 out.push_str(&format!("{} {text}\n", clock(t)));
             }
         }
     }
     match body {
-        Body::Whole => out.push_str(&format!("\nTranscripción:\n{}", transcript_text(note, false))),
+        Body::Whole => out.push_str(&format!("\nTranscript:\n{}", transcript_text(note, false))),
         Body::Excerpts(units) => {
-            out.push_str("\nFragmentos de la transcripción:\n");
+            out.push_str("\nTranscript excerpts:\n");
             let mut previous: Option<usize> = None;
             for (i, text) in units.iter() {
                 if previous.is_some_and(|p| p + 1 != *i) || (previous.is_none() && *i != 0) {
@@ -211,8 +212,8 @@ mod tests {
     #[test]
     fn system_has_the_note_and_is_always_the_same() {
         let s = chat_system(&note(), &Body::Whole);
-        assert!(s.contains("Título: Reunión con Ana") && s.contains("Personas: Ana"));
-        assert!(s.contains("Resumen hecho antes") && s.contains("Ana propone un presupuesto."));
+        assert!(s.contains("Title: Reunión con Ana") && s.contains("People: Ana"));
+        assert!(s.contains("Summary made earlier") && s.contains("Ana propone un presupuesto."));
         assert!(s.contains("[00:03] Ana: Propongo quince mil euros.") && s.contains("[00:40] Yo: Me parece bien."));
         assert_eq!(s, chat_system(&note(), &Body::Whole));
     }
@@ -231,8 +232,8 @@ mod tests {
         assert_eq!(all.len(), 3);
         let picked = vec![(1, all[1].clone())];
         let s = chat_system(&note(), &Body::Excerpts(&picked));
-        assert!(s.contains("Solo tienes fragmentos"));
-        let body = s.split("Fragmentos de la transcripción:\n").nth(1).unwrap();
+        assert!(s.contains("You only have excerpts"));
+        let body = s.split("Transcript excerpts:\n").nth(1).unwrap();
         assert!(body.starts_with("[…]\n\n[00:40] Yo:") && body.ends_with("[…]\n"));
         assert!(!s.contains("café"));
         // Everything picked: no jump marks.
@@ -274,6 +275,6 @@ mod tests {
             .collect();
         big["sentences"] = json!(sentences);
         let s = system_for_cloud(&big, &turns).unwrap();
-        assert!(s.contains("Solo tienes fragmentos") && s.chars().count() <= crate::notes::CLOUD_MAX_CHARS + 2_000);
+        assert!(s.contains("You only have excerpts") && s.chars().count() <= crate::notes::CLOUD_MAX_CHARS + 2_000);
     }
 }

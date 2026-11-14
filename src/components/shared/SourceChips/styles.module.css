@@ -37,7 +37,7 @@
   align-items: center;
   gap: 5px;
   min-width: 0;
-  padding: 3px 10px;
+  padding: 2px 8px;
   border: 0;
   border-radius: 14px;
   background: transparent;
@@ -68,7 +68,7 @@
   display: inline-flex;
   align-items: center;
   margin-left: -6px;
-  padding: 3px 8px 3px 4px;
+  padding: 2px 7px 2px 3px;
   border: 0;
   background: transparent;
   color: inherit;

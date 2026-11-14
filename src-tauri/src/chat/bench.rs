@@ -281,6 +281,7 @@ async fn chat_bench() {
     };
 
     let mut answers: HashMap<String, String> = HashMap::new();
+    let mut answer_notes: HashMap<String, Vec<String>> = HashMap::new();
     let mut scores: Vec<Score> = Vec::new();
     let through_all = std::env::var("LINGORA_BENCH_ALL").is_ok_and(|v| v == "1");
     for q in &questions {
@@ -293,11 +294,13 @@ async fn chat_bench() {
             turns.push(Turn { role: Role::User, text: q.q.clone() });
             let today = q.today.clone().unwrap_or_else(|| "2026-11-13".into());
             let target = cloud_target.as_ref().map(|c| (c, key.as_str()));
-            let answer = all::answer(dir.join("notes"), turns, &today, target, None, Box::new(|_| {})).await.unwrap();
+            let previous = q.after.as_ref().and_then(|id| answer_notes.get(id)).cloned().unwrap_or_default();
+            let answer = all::answer(dir.join("notes"), turns, &today, target, None, previous, Box::new(|_| {})).await.unwrap();
             let shown = answer.notice.as_ref().map_or_else(|| answer.text.clone(), notice_text);
             let used: Vec<&str> = answer.notes.iter().map(|n| n.id.as_str()).collect();
             println!("{} [{}] → {}", q.id, used.join(", "), shown.replace('\n', " "));
             answers.insert(q.id.clone(), shown.clone());
+            answer_notes.insert(q.id.clone(), answer.notes.iter().map(|n| n.id.clone()).collect());
             scores.push(score_all(q, &answer, &shown));
             continue;
         }

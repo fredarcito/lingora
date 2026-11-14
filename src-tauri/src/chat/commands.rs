@@ -49,21 +49,23 @@ pub async fn notes_chat(
     today: String,
     cloud: Option<Cloud>,
     note_ids: Option<Vec<String>>,
+    previous_note_ids: Option<Vec<String>>,
     on_token: Channel<String>,
 ) -> Result<super::all::AllAnswer> {
     let on_token: OnToken = Box::new(move |piece| {
         let _ = on_token.send(piece.to_string());
     });
     let dir = crate::notes::notes_dir();
+    let previous = previous_note_ids.unwrap_or_default();
     match cloud {
         Some(service) => {
             let key = crate::summary_cloud::key_for(&service.provider).await?;
-            super::all::answer(dir, messages, &today, Some((&service, &key)), note_ids, on_token).await
+            super::all::answer(dir, messages, &today, Some((&service, &key)), note_ids, previous, on_token).await
         }
         None => {
             // As in `note_chat`: the translator and the chat's model don't fit together everywhere.
             state.pipeline.local_translator().shutdown();
-            super::all::answer(dir, messages, &today, None, note_ids, on_token).await
+            super::all::answer(dir, messages, &today, None, note_ids, previous, on_token).await
         }
     }
 }

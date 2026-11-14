@@ -280,6 +280,23 @@
   "today": "2026-11-13"
  },
  {
+  "id": "all-last-meeting",
+  "note": null,
+  "q": "¿Cuál fue la última reunión?",
+  "kind": "multi_note",
+  "must": [
+   [
+    "mudanza",
+    "oficina"
+   ]
+  ],
+  "sources": [
+   "oficina-jeff-ruiz"
+  ],
+  "lang": "es",
+  "today": "2026-11-13"
+ },
+ {
   "id": "all-marta-tasks",
   "note": null,
   "q": "¿Qué tareas tiene Marta?",
