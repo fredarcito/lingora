@@ -1,4 +1,6 @@
 import { useEffect, useLayoutEffect, useState } from "react";
+import { api } from "@utils/api";
+import { MLX_NOTES } from "@utils/notesAsr";
 import { createRecorder } from "@utils/noteRecorder.js";
 import { loadNotesLang, loadSaveNotes, storeSaveNotes } from "@utils/notePrefs.js";
 
@@ -85,10 +87,13 @@ export function useNoteRecorder({ recorderRef, mode, anyRunning, anyRunningRef, 
     let timer = 0;
     const cap = new Promise((resolve) => (timer = window.setTimeout(resolve, NOTES_SETTLE_MS)));
     Promise.race([settled, cap])
-      .then(() => {
+      .finally(async () => {
         window.clearTimeout(timer);
-        return recorder.finish();
+        // One worker for both sources. Wait for the final transcript and
+        // release Metal before opening the note for summarization.
+        if (MLX_NOTES) await api.notesAsrStop().catch(() => {});
       })
+      .then(() => recorder.finish(), () => recorder.finish())
       .then((id) => {
         // Sin frases no hay nota: se queda en la pantalla del modo.
         if (!id) return;

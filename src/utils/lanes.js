@@ -73,6 +73,7 @@ export const LANES = [
  */
 export const originalText = (state) => ({
   ...state,
+  ...(state.draft?.source && { draft: { ...state.draft, text: state.draft.source ?? state.draft.text } }),
   history: state.history.map((h) => ({ ...h, translation: h.transcript })),
 });
 
@@ -136,6 +137,7 @@ export function needsSenseVoice(lanes, languages) {
  * "Original" captions, the voices this device has for the language).
  * @param {ReturnType<typeof import("./prefs.js").loadLaneSettings>} laneSettings
  * @param {{
+ *   engines?: Record<string, boolean>,
  *   pair: import("@app/types").LangPair,
  *   mode: import("@app/types").Mode,
  *   meeting: boolean,
@@ -150,7 +152,7 @@ export function needsSenseVoice(lanes, languages) {
  *   `floating`: the floating captions window is open.
  * @returns {import("@app/types").Lane[]}
  */
-export function resolveLanes(laneSettings, { pair, mode, meeting, notesInput, notesListen, notesCaptions, floating, noTranslate, systemAudio, langInfo }) {
+export function resolveLanes(laneSettings, { engines = {}, pair, mode, meeting, notesInput, notesListen, notesCaptions, floating, noTranslate, systemAudio, langInfo }) {
   return laneSettings.map((l) => {
     const langs = langsFor(l.direction, pair);
     // Tomar notas: Escuchar sin traducir ni hablar, con la entrada que se eligió
@@ -163,22 +165,24 @@ export function resolveLanes(laneSettings, { pair, mode, meeting, notesInput, no
       langs.targetLang = notesCaptions.toUpperCase();
       langs.sourceLang = notesListenCode(notesListen, langs.targetLang);
     }
-    // Local por defecto, pero solo si el modelo está instalado; si no, la nube.
+    const cloud = mode !== "notes" && Boolean(engines[l.direction]);
     const source = langInfo(langs.sourceLang);
     const target = langInfo(langs.targetLang);
     const voices = { female: target?.female_voice ?? true, male: target?.male_voice ?? true };
     // Sin voz del sistema para el idioma, solo hay subtítulos.
-    const speak = !taking && l.speak && (voices.female || voices.male);
+    const speak = cloud ? l.direction === "local_to_remote" || l.speak : !taking && l.speak && (voices.female || voices.male);
     // "Original" captions (Translate audio): what is said, as said. Without voice
     // nothing is translated (the target is the same language, no lag); with it,
     // it still translates for the voice and only the captions show the original.
     const original = mode === "video" && noTranslate;
-    if (original && !speak) langs.targetLang = langs.sourceLang;
+    if (original && !speak && !cloud) langs.targetLang = langs.sourceLang;
     return {
       ...l,
       title: t(`lanes.${l.direction}.title`),
       subtitle: t(`lanes.${l.direction}.subtitle`),
       ...langs,
+      cloud,
+      ...(cloud && l.direction === "local_to_remote" && { outputDevice: VIRTUAL_MIC }),
       ...(taking && {
         notes: true,
         // El micrófono de la reunión se elige al empezar (ver `meetingMic` en utils/route.js).
@@ -187,7 +191,7 @@ export function resolveLanes(laneSettings, { pair, mode, meeting, notesInput, no
       canListen: source?.can_listen ?? true,
       voices,
       speak,
-      captionsOriginal: original && speak,
+      captionsOriginal: original && (speak || cloud),
     };
   });
 }

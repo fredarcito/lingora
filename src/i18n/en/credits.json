@@ -19,6 +19,7 @@
   "purpose.llamacpp": "Runs the translation and the summary",
   "purpose.llamacpp2": "Connects llama.cpp to the app",
   "purpose.espeak": "Phonemes for the light voice (separate program)",
+  "purpose.live": "Live translation connection and audio",
   "purpose.tauri": "The app's frame",
   "purpose.react": "The interface"
 }

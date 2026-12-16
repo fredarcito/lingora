@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { useT } from "@i18n";
 import { CallIcon, CloseIcon, HomeIcon, IconButton, LockIcon, MenuIcon, NoteIcon, PenIcon, SettingsIcon, SwapIcon, WaveIcon, SparkIcon, cx } from "@components/shared";
 import { useSummarySource } from "@hooks/useSummarySource";
+import { LIVE_ENABLED } from "@utils/liveCloud";
 import { providerOf } from "@utils/summarySource.js";
 import styles from "./styles.module.css";
 
@@ -128,7 +129,9 @@ export default function Sidebar({ open, view, mode, callMode, recording, onSelec
         ))}
         <p className={styles.drawerFoot}>
           <LockIcon />
-          {service
+          {LIVE_ENABLED ? t(service ? "app.cloud.privacyBoth" : "app.cloud.privacy", {
+            name: service?.custom ? t("summarySource.custom") : service?.name ?? "",
+          }) : service
             ? t("sidebar.privacyWithKey", { name: service.custom ? t("summarySource.custom") : service.name })
             : t("sidebar.privacy")}
         </p>

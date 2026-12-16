@@ -234,6 +234,8 @@ async function startEchoCancelledMic(deviceId, autoGain, onBlock) {
  *   onEnded?: () => void,
  *   listen?: (samples: Float32Array) => Promise<import("./api").Word[]>,
  *   onPartial?: (text: string) => void,
+ *   listenInterval?: number,
+ *   onListenError?: () => void,
  *   cancelEcho?: boolean,
  * }} options
  *   `autoGain` activa el control automático de ganancia; solo para micrófonos
@@ -244,7 +246,7 @@ async function startEchoCancelledMic(deviceId, autoGain, onBlock) {
  *   palabras, y `onPartial` recibe el texto de la frase en curso.
  * @returns {Promise<AutoCapture>}
  */
-export async function startAutoCapture(deviceId, { autoGain = false, cancelEcho = false, onSegment, onEnded, listen, onPartial }) {
+export async function startAutoCapture(deviceId, { autoGain = false, cancelEcho = false, onSegment, onEnded, listen, onPartial, listenInterval = VAD.listenEverySecs, onListenError }) {
   /** Frecuencia de la entrada; 0 hasta saberla. */
   let inputRate = 0;
   /** Suelta la entrada. @type {() => Promise<void>} */
@@ -429,6 +431,10 @@ export async function startAutoCapture(deviceId, { autoGain = false, cancelEcho 
             text = joinWords((await listenFn(samples)).map((w) => w.text));
             complete = true;
           } catch {
+            if (onListenError) {
+              onListenError();
+              return;
+            }
             text = "";
             // Si la escucha falla no se descarta nada: decide Whisper.
             listenFn = undefined;
@@ -529,6 +535,10 @@ export async function startAutoCapture(deviceId, { autoGain = false, cancelEcho 
       commitFinishedSentence();
       showPartial();
     } catch (e) {
+      if (onListenError) {
+        if (gen === generation) onListenError();
+        return;
+      }
       console.warn("[lingora] escucha local desactivada:", e);
       listenFn = undefined;
       onPartial?.("");
@@ -587,7 +597,7 @@ export async function startAutoCapture(deviceId, { autoGain = false, cancelEcho 
     } else if (
       listenFn &&
       !listening &&
-      (samplesOf(segment) - listenedSamples >= VAD.listenEverySecs * inputRate ||
+      (samplesOf(segment) - listenedSamples >= listenInterval * inputRate ||
         // Al empezar un silencio se escucha ya, por si la frase acaba de terminar.
         (silenceSecs >= VAD.sentenceGapSecs && silenceSecs - blockSecs < VAD.sentenceGapSecs))
     ) {

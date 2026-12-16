@@ -1,0 +1,58 @@
+.panel, .group, .content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.panel h4 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.group, .advanced {
+  margin-top: 4px;
+  padding-top: 14px;
+  border-top: 1px solid var(--n-border);
+}
+
+.panel p {
+  margin: 0;
+  color: var(--text-2);
+}
+
+.panel p[role="alert"] { color: var(--danger-text); }
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.group > .row { justify-content: space-between; }
+
+.row > input[type="password"] {
+  flex: 1;
+  min-width: 140px;
+}
+
+.group select { min-width: 0; }
+
+.advanced summary {
+  cursor: pointer;
+  font-weight: 500;
+  padding-block: 4px;
+}
+
+.advanced summary span {
+  display: inline-block;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 400;
+  margin-inline-start: 8px;
+}
+
+.content { padding-block: 12px 4px; }

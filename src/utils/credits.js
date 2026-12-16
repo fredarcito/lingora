@@ -129,6 +129,15 @@ export const CREDITS = [
     url: "https://github.com/espeak-ng/espeak-ng/archive/refs/tags/1.52.0.tar.gz",
   },
   {
+    id: "live",
+    kind: "library",
+    name: "tokio-tungstenite, tungstenite, futures-util, base64",
+    author: "Daniel Abramov, Alexey Galakhov, Jason Housley, futures-rs contributors, Marshall Pierce",
+    license: "MIT",
+    licenseFile: "MIT-live.txt",
+    url: "https://crates.io/crates/tokio-tungstenite",
+  },
+  {
     id: "tauri",
     kind: "library",
     name: "Tauri",

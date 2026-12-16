@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from "react";
 import { t } from "@i18n";
 import { api, errorMessage } from "@utils/api";
+import { listenTo, noteListener, prepareListener } from "@utils/notesAsr";
 import { FILLER, SYSTEM_AUDIO, joinWords, startAutoCapture } from "@utils/audio";
 import { EMPTY_STATE, addToHistory, apiLang } from "@utils/lanes";
 import { logEvent } from "@utils/log";
@@ -27,8 +28,7 @@ const DRAFT_EVERY_MS = 33;
 const speechQueue = createSpeechQueue();
 
 /**
- * Transcripción en local (Parakeet o SenseVoice, según el idioma) sobre el
- * trozo entero, ~0,1–0,3 s; sin coste si la escucha en vivo ya lo oyó entero.
+ * Reuse complete live transcripts. Decode incomplete segments with the same listener.
  * @param {Lane} lane @param {Uint8Array} wav @param {import("@utils/audio").SegmentInfo} info
  * @returns {Promise<import("@utils/api").Transcription>}
  */
@@ -37,7 +37,7 @@ async function transcribeLocally(lane, wav, info) {
   // La escucha en vivo ya oyó toda la voz del trozo: se reaprovecha.
   const transcript = info.complete
     ? info.heard
-    : joinWords((await api.listen(/** @type {Float32Array} */ (info.samples), apiLang(lane.sourceLang))).map((w) => w.text));
+    : joinWords((await listenTo(lane, /** @type {Float32Array} */ (info.samples), apiLang(lane.sourceLang))).map((w) => w.text));
   return {
     direction: lane.direction,
     source_lang: apiLang(lane.sourceLang),
@@ -141,7 +141,7 @@ export function useTranslationPipeline({ lanesRef, languagesRef, recorderRef }) 
     // detener el carril. Los idiomas también: «Original» se puede elegir en
     // marcha.
     const current = lanesRef.current.find((l) => l.direction === lane.direction) ?? lane;
-    const stt = transcribeLocally(current, wav, info);
+    const stt = transcribeLocally(lane.notes ? { ...current, notes: true } : current, wav, info);
     stt.catch(() => {});
     // Several voices: the voice print (~80 ms) runs alongside the transcription,
     // so who is speaking is known before the translation is ready.
@@ -362,7 +362,7 @@ export function useTranslationPipeline({ lanesRef, languagesRef, recorderRef }) 
         const [, canListen, canTranslate] = await Promise.all([
           // Tomar notas no habla: sin precargar la voz.
           current.notes ? true : api.warmUp(),
-          api.listenWarmUp(source).catch(() => false),
+          prepareListener(current, source),
           current.sourceLang === current.targetLang ? true : api.translateWarmUp().catch(() => false),
         ]);
         if (!canListen) {
@@ -382,7 +382,13 @@ export function useTranslationPipeline({ lanesRef, languagesRef, recorderRef }) 
           // Like Chrome: on unless headphones are known to be connected.
           cancelEcho: realMic && echoPossible(await readRoute()),
           onSegment: (wav, info) => enqueue(lane, wav, info),
-          listen: (samples) => api.listen(samples, source),
+          listen: (samples) => listenTo(current, samples, source),
+          // A shared decoder handles both meeting tracks. Give short words
+          // context before the first partial, without delaying a final pause.
+          listenInterval: noteListener(current) ? 1.2 : undefined,
+          onListenError: noteListener(current) ? () => {
+            patchState(lane.direction, { error: t("noteTaking.asrFailed"), partial: "" });
+          } : undefined,
           onPartial: (partial) => patchState(lane.direction, { partial }),
           onEnded: () => {
             delete runtime.current[lane.direction].capture;

@@ -6,6 +6,7 @@
 //! The voice the user hears is played **directly** on the speakers, never
 //! through the multi-output, so it does not feed back into the capture.
 
+pub(crate) mod mix;
 use crate::error::{Error, Result};
 
 /// Lists the audio devices with their channels, so the UI shows real
@@ -71,7 +72,7 @@ pub mod macos {
         ids
     }
 
-    fn string_property(id: AudioObjectID, selector: u32) -> Option<String> {
+    pub(crate) fn string_property(id: AudioObjectID, selector: u32) -> Option<String> {
         let addr = AudioObjectPropertyAddress {
             mSelector: selector,
             mScope: kAudioObjectPropertyScopeGlobal,
@@ -411,6 +412,8 @@ struct Job {
 
 /// State shared between `play_blocking` and the audio callback.
 struct Shared {
+    monitor: std::sync::OnceLock<std::sync::Arc<mix::Monitor>>,
+    gain: std::sync::atomic::AtomicU32,
     queue: std::sync::Mutex<std::collections::VecDeque<Job>>,
     /// The device failed (e.g. the headphones were disconnected).
     dead: std::sync::atomic::AtomicBool,
@@ -527,6 +530,8 @@ fn start_stream(name: &str) -> Result<(cpal::Stream, std::sync::Arc<Shared>)> {
     };
 
     let shared = std::sync::Arc::new(Shared {
+        monitor: Default::default(),
+        gain: std::sync::atomic::AtomicU32::new(1f32.to_bits()),
         queue: Default::default(),
         dead: Default::default(),
         rate: config.sample_rate.0,
@@ -565,11 +570,21 @@ where
 
     let channels = config.channels as usize;
     let on_error = shared.clone();
+    let mut envelope = mix::Envelope::new(shared.rate);
+    let mut primed = false;
     device
         .build_output_stream(
             config,
             move |out: &mut [T], _| {
                 let mut queue = shared.queue.lock().expect("cola de audio");
+                let gain = f32::from_bits(shared.gain.load(std::sync::atomic::Ordering::Relaxed));
+                let monitor = shared.monitor.get();
+                let mix = monitor.map(|m| m.settings());
+                let mut original = monitor.and_then(|m| m.frames.try_lock().ok());
+                if let Some(samples) = &original {
+                    // Keep a small cushion between independent capture and playback clocks.
+                    primed |= samples.len() >= (shared.rate / 80) as usize;
+                }
                 for frame in out.chunks_mut(channels) {
                     let v = loop {
                         let Some(job) = queue.front_mut() else { break 0.0 };
@@ -581,8 +596,23 @@ where
                             let _ = done.send(());
                         }
                     };
-                    for s in frame.iter_mut() {
-                        *s = T::from_sample(v);
+                    if let Some(settings) = mix {
+                        let source = original.as_mut().and_then(|q| {
+                            if q.is_empty() { primed = false; }
+                            if primed { q.pop_front() } else { None }
+                        }).unwrap_or_default();
+                        let [left, right] = envelope.render(source, v, gain, settings);
+                        if channels == 1 {
+                            frame[0] = T::from_sample((left + right) * 0.5);
+                        } else {
+                            for (index, sample) in frame.iter_mut().enumerate() {
+                                *sample = T::from_sample(match index { 0 => left, 1 => right, _ => 0. });
+                            }
+                        }
+                    } else {
+                        for s in frame.iter_mut() {
+                            *s = T::from_sample((v * gain).clamp(-1., 1.));
+                        }
                     }
                 }
                 // Reports right away the sentences that end exactly at the end of the buffer.
@@ -620,3 +650,88 @@ fn resample_linear(samples: &[f32], from: u32, to: u32) -> Vec<f32> {
         .collect()
 }
 
+
+/// Each live lane owns its output so an interruption can discard even the
+/// current job without affecting local playback on the same device.
+pub(crate) struct LiveOutput(Output);
+
+impl LiveOutput {
+    pub fn open(name: &str, volume: f32) -> Result<Self> {
+        if feeds_capture(name) {
+            return Err(Error::Audio("unsafe output".into()));
+        }
+        let output = Self(open_output(name)?);
+        output.volume(volume, None);
+        Ok(output)
+    }
+
+    pub fn monitor(&self, settings: mix::Mix) -> std::sync::Arc<mix::Monitor> {
+        let shared = &self.0.shared;
+        shared.monitor.get_or_init(|| std::sync::Arc::new(mix::Monitor::new(shared.rate, settings))).clone()
+    }
+
+    pub fn volume(&self, gain: f32, mix: Option<mix::Mix>) {
+        if let (Some(monitor), Some(settings)) = (self.0.shared.monitor.get(), mix) {
+            monitor.set(settings);
+        }
+        self.0.shared.gain.store(gain.clamp(0., 2.).to_bits(), std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn failed(&self) -> bool {
+        self.0.shared.dead.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub fn clear(&self) {
+        self.0.shared.queue.lock().expect("audio queue").clear();
+    }
+
+    /// Never accumulate unbounded latency on a stalled device.
+    pub fn push(&self, samples: &[f32]) -> bool {
+        let shared = &self.0.shared;
+        let data = resample_linear(samples, 24_000, shared.rate);
+        let mut queue = shared.queue.lock().expect("audio queue");
+        let pending: usize = queue.iter().map(|j| j.data.len() - j.pos).sum();
+        if pending + data.len() > 8 * shared.rate as usize {
+            return false;
+        }
+        queue.push_back(Job { data, pos: 0, done: None });
+        true
+    }
+}
+
+impl Drop for LiveOutput {
+    fn drop(&mut self) {
+        self.clear();
+    }
+}
+
+#[cfg(test)]
+mod live_tests {
+    use super::*;
+
+    fn output() -> LiveOutput {
+        let (stop, _) = std::sync::mpsc::channel();
+        LiveOutput(Output {
+            shared: std::sync::Arc::new(Shared {
+                monitor: Default::default(),
+                gain: std::sync::atomic::AtomicU32::new(1f32.to_bits()),
+                queue: Default::default(),
+                dead: Default::default(),
+                rate: 48_000,
+            }),
+            _stop: stop,
+        })
+    }
+
+    #[test]
+    fn interruption_and_overflow_are_lane_local() {
+        let listen = output();
+        let speak = output();
+        assert!(listen.push(&[0.1; 2400]));
+        assert!(speak.push(&[0.2; 2400]));
+        listen.clear();
+        assert!(listen.0.shared.queue.lock().unwrap().is_empty());
+        assert_eq!(speak.0.shared.queue.lock().unwrap()[0].data.len(), 4800);
+        assert!(!speak.push(&vec![0.; 8 * 24000]));
+    }
+}

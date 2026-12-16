@@ -11,6 +11,9 @@ pub fn init() {
         // translation runs on the GPU or fell back to the CPU.
         tracing_subscriber::EnvFilter::try_from_default_env()
             .unwrap_or_else(|_| "lingora_lib=info,llama-cpp-2=info".into())
+            // WebSocket trace logs can contain the handshake URL and PCM frames.
+            .add_directive("tungstenite=off".parse().unwrap())
+            .add_directive("tokio_tungstenite=off".parse().unwrap())
     };
     #[cfg(windows)]
     if let Some(file) = open() {

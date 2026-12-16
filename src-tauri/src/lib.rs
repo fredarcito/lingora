@@ -6,9 +6,11 @@ mod echo_cancel;
 mod error;
 mod groq;
 mod listener;
+mod live_cloud;
 mod log_file;
 mod models;
 mod notes;
+mod notes_asr;
 mod perf;
 #[cfg(target_os = "macos")]
 mod objc;
@@ -605,15 +607,30 @@ pub fn run() {
     }));
 
     tauri::Builder::default()
+        .append_invoke_initialization_script(if notes_asr::ENABLED {
+            "window.__LINGORA_NOTES_MLX = true;"
+        } else { "" })
+        .manage(notes_asr::Engine::default())
         .setup(|app| {
             // No Dock icon: the app accompanies the video call.
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             Ok(())
         })
-        // Without the main window no text arrives: the captions close with it.
+        // Reloading or closing the main window must stop paid sessions.
+        .manage(live_cloud::Sessions::default())
+        .on_page_load(|webview, _| {
+            if webview.label() == "main" {
+                webview.state::<live_cloud::Sessions>().stop_all();
+                let notes = webview.state::<notes_asr::Engine>().inner().clone();
+                tauri::async_runtime::spawn(async move { notes.release().await });
+            }
+        })
         .on_window_event(|window, event| {
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                window.state::<live_cloud::Sessions>().stop_all();
+                let notes = window.state::<notes_asr::Engine>().inner().clone();
+                tauri::async_runtime::spawn(async move { notes.release().await });
                 captions_window::close(window.app_handle());
             }
         })
@@ -628,6 +645,11 @@ pub fn run() {
             mic: std::sync::Mutex::new(None),
         })
         .invoke_handler(tauri::generate_handler![
+            system_audio::live_sources,
+            live_cloud::live_start,
+            live_cloud::live_stop,
+            live_cloud::live_volume,
+            live_cloud::live_key_status,
             transcribe,
             translate,
             translate_warm_up,
@@ -667,6 +689,9 @@ pub fn run() {
             settings_summary,
             log_ui,
             log_ui_event,
+            notes_asr::notes_asr_start,
+            notes_asr::notes_asr_listen,
+            notes_asr::notes_asr_stop,
             notes::notes_list,
             notes::note_read,
             notes::note_save,

@@ -4,6 +4,7 @@
  * @typedef {"remote_to_local" | "local_to_remote"} Direction
  *
  * @typedef {Object} Lane
+ * @property {boolean} [cloud] Gemini is enabled for this translation lane.
  * @property {Direction} direction
  * @property {string} title
  * @property {string} subtitle

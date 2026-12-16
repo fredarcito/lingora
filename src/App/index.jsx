@@ -7,12 +7,15 @@ import TopBar from "@components/TopBar";
 import Home from "@pages/Home";
 import NoteTaking from "@pages/NoteTaking";
 import Notes from "@pages/Notes";
-import { cx } from "@components/shared";
+import { ConfirmDialog, cx } from "@components/shared";
 import Settings from "@pages/Settings";
 import Sidebar from "@components/Sidebar";
 import { loadNotesCaptions, loadNotesConsent, loadNotesInput, loadNotesListen, storeNotesCaptions, storeNotesInput, storeNotesListen } from "@utils/notePrefs.js";
 import { t, useT } from "@i18n";
+import { MLX_NOTES } from "@utils/notesAsr";
 import { useAudioRoute } from "@hooks/useAudioRoute.js";
+import { useCloudTranslation } from "@hooks/useCloudTranslation";
+import { inScope, LISTEN, SPEAK } from "@utils/liveCloud";
 import { useDevices } from "@hooks/useDevices.js";
 import { useFloatingCaptions } from "@hooks/useFloatingCaptions.js";
 import { useLaneSettings } from "@hooks/useLaneSettings.js";
@@ -50,7 +53,8 @@ export default function App() {
   const [noTranslate, changeNoTranslate] = useStoredPref(loadNoTranslate, storeNoTranslate);
   // Tomar notas: qué se escucha y la familia de idiomas; no tocan los ajustes de Escuchar.
   const [notesInput, changeNotesInput] = useStoredPref(loadNotesInput, storeNotesInput);
-  const [notesListen, changeNotesListen] = useStoredPref(loadNotesListen, storeNotesListen);
+  const [legacyListen, changeNotesListen] = useStoredPref(loadNotesListen, storeNotesListen);
+  const notesListen = MLX_NOTES ? "EN" : legacyListen;
   const [notesCaptions, changeNotesCaptions] = useStoredPref(loadNotesCaptions, storeNotesCaptions);
   // The floating captions window; here because Take notes only translates while it is open.
   const [floating, setFloating] = useState(false);
@@ -62,7 +66,9 @@ export default function App() {
 
   // Reunión en línea: el audio del Mac y tu micrófono a la vez.
   const meeting = mode === "notes" && notesInput === "meeting" && systemAudio;
-  const lanes = resolveLanes(laneSettings, { pair, mode, meeting, notesInput, notesListen, notesCaptions, floating, noTranslate, systemAudio, langInfo });
+  const [engines, setEngines] = useState({});
+  const [scope, setScope] = useState("both");
+  const lanes = resolveLanes(laneSettings, { engines, pair, mode, meeting, notesInput, notesListen, notesCaptions, floating, noTranslate, systemAudio, langInfo });
   // El modo rápido se lee en cada trozo: se puede comparar sin detener el carril.
   const lanesRef = useRef(lanes);
   lanesRef.current = lanes;
@@ -80,16 +86,37 @@ export default function App() {
     goTo("translate");
   };
 
-  const { state, runtime, meters, volumes, changeVolume, multiVoice, start, stop } = useTranslationPipeline({ lanesRef, languagesRef, recorderRef });
+  const local = useTranslationPipeline({ lanesRef, languagesRef, recorderRef });
+  const cloud = useCloudTranslation({ inputs: devices.inputs, recorderRef, local });
+  const { runtime, volumes, multiVoice } = local;
+  const { changeVolume, stop } = cloud;
+  const enabled = (lane) => mode !== "call" || inScope(scope, lane.direction);
+  const select = (field) => Object.fromEntries(lanes.map((lane) => [
+    lane.direction, (lane.cloud ? cloud : local)[field][lane.direction],
+  ]));
+  const state = select("state");
+  const meters = select("meters");
+  const start = async (lane) => {
+    const s = state[lane.direction];
+    if (enabled(lane) && !s.starting && !s.running && !cloud.request) await cloud.start(lane);
+  };
 
   const remoteLane = /** @type {Lane} */ (lanes.find((l) => l.direction === "remote_to_local"));
   const remoteState = state.remote_to_local;
 
   const { inputs, outputs } = devices;
   // En modo vídeo solo se traduce lo que se oye.
-  const visible = mode !== "call" ? lanes.filter((l) => l.direction === "remote_to_local") : lanes;
+  const visible = mode !== "call" ? lanes.filter((l) => l.direction === "remote_to_local") : lanes.filter(enabled);
   const running = lanes.filter((l) => state[l.direction].running || state[l.direction].starting);
   const anyRunning = running.length > 0;
+  const changeScope = (next) => {
+    if (next === scope) return;
+    for (const lane of running) {
+      if (!inScope(next, lane.direction)) void stop(lane);
+    }
+    if (next === SPEAK && floating) void toggleFloating();
+    setScope(next);
+  };
   anyRunningRef.current = anyRunning;
   // Tomar notas en una reunión en línea: los dos carriles a la vez.
   const localState = state.local_to_remote;
@@ -101,8 +128,8 @@ export default function App() {
     state,
     lanesRef,
     runtime,
-    start,
-    stop,
+    start: local.start,
+    stop: local.stop,
     stopping,
   });
   const { inMeeting } = meetingNotes;
@@ -135,7 +162,7 @@ export default function App() {
   useModelRelease(anyRunning);
   // Con un solo carril en marcha, ese ocupa casi todo el ancho y el otro se
   // queda en su control: los subtítulos necesitan el espacio.
-  const focused = mode === "call" && running.length === 1 ? running[0].direction : null;
+  const focused = mode === "call" && scope === "both" && running.length === 1 ? running[0].direction : null;
   // Antes de empezar, lo que hay conectado, para la pista de Reunión en línea.
   const shownRoute = useAudioRoute(mode === "notes" && !anyRunning && view === "translate");
   // Las comprobaciones de BlackHole solo valen si Escuchar lo usa: con el audio
@@ -145,6 +172,16 @@ export default function App() {
 
   return (
     <>
+    {cloud.request && <ConfirmDialog
+      title={t("app.cloud.consent")}
+      body={t("app.cloud.notice", { source: cloud.mix.sourceApp && cloud.request.missing.some((lane) => lane.direction === LISTEN)
+        ? t(cloud.request.missing.length === 2 ? "app.cloud.appBoth" : "app.cloud.appOnly", { app: cloud.mix.sourceApp })
+        : t("app.cloud.source." + (cloud.request.missing.length === 2 ? "both" : cloud.request.missing[0].direction)) })}
+      confirmLabel={t("app.cloud.allow")}
+      cancelLabel={t("app.cloud.cancel")}
+      onConfirm={cloud.approve}
+      onCancel={cloud.cancel}
+    />}
     <Home
       visible={view === "home"}
       mode={mode}
@@ -161,6 +198,7 @@ export default function App() {
     />
     <main className="app" hidden={view !== "translate"}>
       <TopBar
+        lanes={visible}
         modeRef={modeRef}
         mode={mode}
         onMode={changeMode}
@@ -170,17 +208,19 @@ export default function App() {
         pair={pair}
         languages={shownLanguages}
         onPair={changePair}
-        noTranslate={noTranslate}
+        noTranslate={noTranslate && !remoteLane.cloud}
       />
 
       {/* Aquí solo si algo falla; el detalle está en Ajustes. */}
       <Diagnostics
-        mode={mode === "call" ? "call" : "video"}
+        cloudOnly={visible.every((lane) => lane.cloud)}
+        notesAsr={mode === "notes" && MLX_NOTES}
+        mode={mode === "call" && scope !== LISTEN ? "call" : "video"}
         systemAudio={noBlackHole}
         onFixed={loadDevices}
         onlyProblems
         // The add-on for Chinese, Japanese and Korean is optional, but not when a lane hears one of them.
-        required={needsSenseVoice(mode === "notes" ? lanes : visible, shownLanguages) ? ["sense_voice"] : []}
+        required={!(mode === "notes" && MLX_NOTES) && needsSenseVoice(mode === "notes" ? lanes : visible.filter((lane) => !lane.cloud), shownLanguages) ? ["sense_voice"] : []}
       />
 
       {/* In Take notes, My notes is as wide as the mode selector above it. */}
@@ -190,7 +230,7 @@ export default function App() {
             running={remoteState.running}
             starting={remoteState.starting || localState.starting}
             closing={closing}
-            error={remoteState.error}
+            error={remoteState.error || (MLX_NOTES && inMeeting && localState.running ? localState.error : null)}
             micError={meetingNotes.micError}
             heard={[...remoteState.heard, ...(inMeeting ? localState.heard : [])]}
             partial={remoteState.partial || (inMeeting ? localState.partial : "")}
@@ -214,21 +254,34 @@ export default function App() {
         ) : (
           <>
             {/* In a call the note is written by both lanes: the switch goes above them. */}
-            {mode === "call" && <SaveNotesBar checked={saveNotes} onChange={changeSaveNotes} />}
-            <div className={cx("lanes", mode === "video" && "single", focused && FOCUS_CLASS[focused])}>
+            {mode === "call" && <SaveNotesBar
+              checked={saveNotes}
+              onChange={changeSaveNotes}
+              scope={scope}
+              onScope={changeScope}
+              running={anyRunning}
+              locked={running.some((lane) => !lane.cloud && state[lane.direction].starting)}
+              onToggle={() => anyRunning ? running.forEach((lane) => void stop(lane)) : cloud.startMany(visible)}
+            />}
+            <div className={cx("lanes", visible.length === 1 && "single", focused && FOCUS_CLASS[focused])}>
               {visible.map((lane) => (
                 <LaneCard
                   key={lane.direction}
                   lane={lane}
+                  onEngine={(on) => setEngines((prev) => ({ ...prev, [lane.direction]: on }))}
                   compact={Boolean(focused) && focused !== lane.direction}
                   original={mode === "video" && lane.direction === "remote_to_local" ? noTranslate : undefined}
                   onOriginal={changeNoTranslate}
                   state={state[lane.direction]}
                   meter={meters[lane.direction]}
+                  micMode={cloud.micMode}
+                  onMicMode={cloud.changeMicMode}
+                  mix={cloud.mixes[lane.direction]}
+                  onMix={(patch) => cloud.changeMix(lane.direction, patch)}
                   volume={volumes[lane.direction]}
                   inputs={inputs}
                   onOpenSettings={() => setView("settings")}
-                  onToggle={() => (state[lane.direction].running ? stop(lane) : start(lane))}
+                  onToggle={() => (state[lane.direction].running || state[lane.direction].starting ? stop(lane) : start(lane))}
                   onChange={(patch) => updateLane(lane.direction, patch)}
                   onVolume={(v) => changeVolume(lane.direction, v)}
                   saveNotes={mode === "video" && lane.direction === "remote_to_local" ? saveNotes : undefined}
@@ -265,7 +318,7 @@ export default function App() {
           content: (
             <LaneSettings
               lane={lane}
-              running={state[lane.direction].running}
+              running={state[lane.direction].running || state[lane.direction].starting}
               inputs={inputs}
               outputs={outputs}
               systemAudio={systemAudio}

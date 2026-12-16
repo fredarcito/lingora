@@ -1,6 +1,7 @@
 /* A thin strip above the lanes: the switch and, beside it, what it does. */
 .save-notes-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 14px;
   min-width: 0;
@@ -14,6 +15,7 @@
 /* One line: on a narrow window it is cut, the full text stays in the tooltip. */
 .save-notes-hint {
   min-width: 0;
+  flex: 1 1 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

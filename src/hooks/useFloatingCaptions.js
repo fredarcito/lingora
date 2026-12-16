@@ -26,12 +26,13 @@ export function useFloatingCaptions({ floating, setFloating, remoteLane, remoteS
   toggleRemote.current = () => (remoteState.running ? stop(remoteLane) : start(remoteLane));
 
   useEffect(() => {
-    const same = remoteLane.sourceLang === remoteLane.targetLang;
+    const same = !remoteLane.cloud && remoteLane.sourceLang === remoteLane.targetLang;
     floatingPayload.current = {
       state: {
         ...EMPTY_STATE,
         running: remoteState.running,
-        draft: remoteState.draft,
+        draft: remoteLane.captionsOriginal && remoteState.draft?.source
+          ? { ...remoteState.draft, text: remoteState.draft.source } : remoteState.draft,
         history: remoteState.history
           .slice(0, CAPTION_SENTENCES)
           // "Original" with the voice on: what was said, in place of the translation.

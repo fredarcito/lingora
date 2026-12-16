@@ -1,16 +1,17 @@
 # Lingora
 
 Live voice translator and note taker for macOS and Windows, **processed on your
-computer**. Windows is a test version for now (see [Windows](#windows)).
+computer by default**. Windows is a test version for now (see [Windows](#windows)).
 Lingora listens to what plays on the computer (a video, a class, a call) or to
 the microphone, transcribes it, translates it and shows it as captions or speaks
 it with a synthetic voice. It can also take notes of a class or a meeting in the
 language being spoken, tell the speakers apart and save everything in Notes.
 
 Listening, translation, voice, speaker detection and note summaries all run
-locally: nothing leaves the machine. The one exception is optional: summaries
-with the user's own AI key (OpenAI, Claude, Gemini, Groq, OpenRouter or their
-own server), recommended on computers with less than 8 GB of RAM.
+locally by default. Users can opt into summaries with their own AI key.
+A private Mac development option also streams selected audio to Gemini
+after separate consent. See [live translation](docs/plan-traduccion-nube.md)
+for setup, costs and test coverage.
 
 ## What it does
 
@@ -108,7 +109,7 @@ Models live in `~/Library/Application Support/lingora/models/` (macOS) or
   speakers, the microphone hears the meeting and Lingora's voice. A text filter
   was ruled out because it adds delay; AEC works in 10 ms blocks. On by
   default unless headphones are connected.
-- **All local**: free, no quotas, works
+- **Local mode**: free, no quotas, works
   offline, and the audio never leaves the machine. It costs about 2–2.5 GB of
   RAM with the models loaded.
 - **Parakeet listening every half second**: ~0.25 s per pass on an M1 Pro, so the
@@ -182,6 +183,8 @@ root (it is in `.gitignore`) or in the environment:
 |---|---|
 | `GROQ_API_KEY` | Development only: the old cloud listening and translation in `pipeline.rs`. |
 | `LINGORA_SUMMARY_KEY` | Development only: the AI key for summaries when the Keychain has none for the chosen service. Release builds only read the Keychain. |
+| `VITE_LIVE_GEMINI` | `true` shows the Gemini lane selector in Mac development. Run `pnpm dev:gemini` to enable it and call mode together. |
+| `LINGORA_LIVE_GEMINI_KEY` or `GEMINI_API_KEY` | Development fallback only, after the shared Gemini keychain entry. Never put a key in a Vite variable. |
 | `VITE_CALL_MODE` | `true` unlocks "Translate call". Read when the interface is built. |
 | `LINGORA_LIGHT_VOICE` | `1` or `0` forces the light-voice recommendation on or off, to test it. |
 | `LINGORA_ESPEAK_BIN` | Use another espeak-ng binary instead of the bundled one. |
@@ -236,6 +239,7 @@ src-tauri/src/
   speakers.rs       Voice prints to tell people apart
   notes.rs          Notes on disk, export, summary templates and mind map
   summarizer.rs     Local note summaries (llama.cpp, loaded per summary)
+  live_cloud.rs     Native Gemini audio sessions, with protocol and PCM in live_cloud/
   summary_cloud.rs  Summaries with the user's own AI key (optional)
   groq.rs           Groq client (old cloud paths, development only)
   models.rs, doctor.rs  Model downloads and diagnostics

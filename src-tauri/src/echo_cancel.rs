@@ -33,13 +33,40 @@ pub struct Capture {
     _stop: mpsc::Sender<()>,
 }
 
+#[derive(Clone, Copy, Default, serde::Deserialize, PartialEq, Eq, Debug)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum MicMode {
+    #[default]
+    Standard,
+    Echo,
+    Natural,
+}
+
 /// Opens the microphone `device_name` ("" for the default one) with echo
 /// cancellation. `on_block` gets mono blocks of `BLOCK_FRAMES` samples at
 /// `sample_rate`, from its own thread. `auto_gain` adds WebRTC's adaptive
 /// gain (AGC2), as the window does for real microphones.
 pub fn start(device_name: &str, auto_gain: bool, on_block: impl Fn(Vec<f32>) + Send + 'static) -> Result<Capture> {
+    let mode = if auto_gain { MicMode::Standard } else { MicMode::Echo };
+    capture(device_name, mode, false, move |block, _| on_block(block))
+}
+
+/// Use short blocks for the virtual mic, including on low-rate headsets.
+pub(crate) fn start_mode(
+    device_name: &str,
+    mode: MicMode,
+    on_block: impl FnMut(Vec<f32>, u32) + Send + 'static,
+) -> Result<Capture> {
+    capture(device_name, mode, true, on_block)
+}
+
+fn capture(
+    device_name: &str,
+    mode: MicMode,
+    live: bool,
+    mut on_block: impl FnMut(Vec<f32>, u32) + Send + 'static,
+) -> Result<Capture> {
     let name = device_name.to_string();
-    let on_block: Box<dyn Fn(Vec<f32>) + Send> = Box::new(on_block);
     let (ready_tx, ready_rx) = mpsc::channel::<Result<u32>>();
     let (stop_tx, stop_rx) = mpsc::channel::<()>();
     std::thread::Builder::new()
@@ -53,6 +80,15 @@ pub fn start(device_name: &str, auto_gain: bool, on_block: impl Fn(Vec<f32>) + S
                     return;
                 }
             };
+            let on_block = Box::new(move |block| on_block(block, mic_rate));
+            if mode == MicMode::Natural {
+                // Headphones only. Do not open a system tap or initialize WebRTC.
+                drop(tx);
+                if ready_tx.send(Ok(mic_rate)).is_ok() {
+                    forward_mic(rx, stop_rx, mic_rate, on_block);
+                }
+                return;
+            }
             // Without a reference the microphone still works, just without cancelling.
             let (reference, ref_rate) = match open_reference(tx) {
                 Ok((reference, rate)) => (Some(reference), rate),
@@ -62,11 +98,14 @@ pub fn start(device_name: &str, auto_gain: bool, on_block: impl Fn(Vec<f32>) + S
                 }
             };
             tracing::info!("micrófono con cancelación de eco: {mic_rate} Hz, referencia {ref_rate} Hz");
+            let block_size = if live { (mic_rate / 20).max(1) as usize } else { BLOCK_FRAMES };
             let worker = std::thread::Builder::new()
                 .name("lingora-echo".into())
-                .spawn(move || run(rx, mic_rate, ref_rate, auto_gain, on_block));
+                .spawn(move || run(rx, mic_rate, ref_rate, mode == MicMode::Standard, block_size, on_block));
             if let Err(e) = worker {
-                let _ = ready_tx.send(Err(Error::Audio(format!("no se pudo arrancar la cancelación de eco: {e}"))));
+                let _ = ready_tx.send(Err(Error::Audio(format!(
+                    "no se pudo arrancar la cancelación de eco: {e}"
+                ))));
                 return;
             }
             let _ = ready_tx.send(Ok(mic_rate));
@@ -80,12 +119,42 @@ pub fn start(device_name: &str, auto_gain: bool, on_block: impl Fn(Vec<f32>) + S
     let sample_rate = ready_rx
         .recv()
         .map_err(|_| Error::Audio("el micrófono no arrancó".into()))??;
-    Ok(Capture { sample_rate, _stop: stop_tx })
+    Ok(Capture {
+        sample_rate,
+        _stop: stop_tx,
+    })
+}
+
+/// Batch short device callbacks without changing samples. Poll for stop
+/// even if a disconnected input stops producing callbacks.
+fn forward_mic(rx: mpsc::Receiver<Chunk>, stop: mpsc::Receiver<()>, rate: u32, mut on_block: impl FnMut(Vec<f32>)) {
+    use std::time::Duration;
+    let size = (rate / 20).max(1) as usize;
+    let mut pending = Vec::with_capacity(size * 2);
+    while matches!(stop.try_recv(), Err(mpsc::TryRecvError::Empty)) {
+        match rx.recv_timeout(Duration::from_millis(20)) {
+            Ok(Chunk::Mic(samples)) => {
+                pending.extend(samples);
+                while pending.len() >= size {
+                    on_block(pending.drain(..size).collect());
+                }
+            }
+            Ok(Chunk::Reference(_)) | Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
 }
 
 /// The canceller: reference frames go to `process_render_f32`, microphone
 /// frames to `process_capture_f32`, and the result to `on_block`.
-fn run(rx: mpsc::Receiver<Chunk>, mic_rate: u32, ref_rate: u32, auto_gain: bool, on_block: Box<dyn Fn(Vec<f32>) + Send>) {
+fn run(
+    rx: mpsc::Receiver<Chunk>,
+    mic_rate: u32,
+    ref_rate: u32,
+    auto_gain: bool,
+    block_size: usize,
+    mut on_block: Box<dyn FnMut(Vec<f32>) + Send>,
+) {
     let config = Config {
         echo_canceller: Some(EchoCanceller::default()),
         high_pass_filter: Some(HighPassFilter::default()),
@@ -108,7 +177,7 @@ fn run(rx: mpsc::Receiver<Chunk>, mic_rate: u32, ref_rate: u32, auto_gain: bool,
 
     let mut mic: Vec<f32> = Vec::new();
     let mut reference: Vec<f32> = Vec::new();
-    let mut out: Vec<f32> = Vec::with_capacity(BLOCK_FRAMES * 2);
+    let mut out: Vec<f32> = Vec::with_capacity(block_size * 2);
     let mut frame = vec![0f32; mic_n.max(ref_n)];
     let mut failed = false;
     while let Ok(chunk) = rx.recv() {
@@ -141,8 +210,8 @@ fn run(rx: mpsc::Receiver<Chunk>, mic_rate: u32, ref_rate: u32, auto_gain: bool,
                     start += mic_n;
                 }
                 mic.drain(..start);
-                while out.len() >= BLOCK_FRAMES {
-                    on_block(out.drain(..BLOCK_FRAMES).collect());
+                while out.len() >= block_size {
+                    on_block(out.drain(..block_size).collect());
                 }
             }
         }
@@ -300,6 +369,35 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn natural_keeps_quiet_speech_and_transients_without_reference() {
+        let (tx, rx) = mpsc::channel();
+        let (_keep, stop) = mpsc::channel();
+        let samples: Vec<f32> = (0..4410)
+            .map(|i| if i == 127 { -0.93 } else { (i as f32).sin() * 0.001 })
+            .collect();
+        tx.send(Chunk::Reference(vec![1.; 4410])).unwrap();
+        for chunk in samples.chunks(128) {
+            tx.send(Chunk::Mic(chunk.to_vec())).unwrap();
+        }
+        drop(tx);
+        let output = std::cell::RefCell::new(Vec::new());
+        forward_mic(rx, stop, 44100, |block| {
+            assert_eq!(block.len(), 2205);
+            output.borrow_mut().extend(block);
+        });
+        assert_eq!(output.into_inner(), samples);
+    }
+
+    #[test]
+    fn natural_stops_before_processing_backlog() {
+        let (tx, rx) = mpsc::channel();
+        let (keep, stop) = mpsc::channel();
+        tx.send(Chunk::Mic(vec![0.; 4800])).unwrap();
+        drop(keep);
+        forward_mic(rx, stop, 48000, |_| panic!("capture stopped"));
+    }
 
     /// The canceller removes a delayed copy of the reference from the
     /// microphone and keeps the near voice: what this module relies on.

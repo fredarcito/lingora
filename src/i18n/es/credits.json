@@ -19,6 +19,7 @@
   "purpose.llamacpp": "Ejecuta la traducción y el resumen",
   "purpose.llamacpp2": "Conecta llama.cpp con la app",
   "purpose.espeak": "Fonemas para la voz ligera (programa aparte)",
+  "purpose.live": "Conexión y audio de la traducción en vivo",
   "purpose.tauri": "El marco de la app",
   "purpose.react": "La interfaz"
 }

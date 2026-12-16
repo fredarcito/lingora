@@ -17,6 +17,7 @@ import {
   VideoIcon,
   cx,
 } from "@components/shared";
+import { MLX_NOTES } from "@utils/notesAsr";
 import LiveStatus from "@components/LiveStatus";
 import MyNotes from "@components/MyNotes";
 import { useT } from "@i18n";
@@ -254,6 +255,7 @@ export default function NoteTaking({
                 )}
               </span>
             </div>
+            {error && <p role="alert" className={styles.takingWarning}>{error}</p>}
             {noSignal && <p className={styles.takingWarning}>{t("noteTaking.noSignal")}</p>}
             {micError && <p className={styles.takingWarning}>{t("noteTaking.micError", { error: micError })}</p>}
             <div className={styles.takingScroll} ref={scroller} onScroll={onScroll}>
@@ -316,18 +318,22 @@ export default function NoteTaking({
             </section>
             <section className={styles.setupSection}>
               <h3 className={styles.setupLabel}>{t("noteTaking.meetingLang")}</h3>
-              <div className={styles.setupLang}>
-                <Segmented
-                  value={listen}
-                  onChange={(v) => onListen(/** @type {"EN" | "ZH"} */ (v))}
-                  options={[
-                    { value: "EN", label: t("noteTaking.auto"), hint: t("noteTaking.auto.hint") },
-                    { value: "ZH", label: t("noteTaking.zh"), hint: t("noteTaking.zh.hint") },
-                  ]}
-                />
-              </div>
-              {/* The hint of the chosen option, in view instead of only on hover. */}
-              <p className={styles.setupHint}>{t(listen === "ZH" ? "noteTaking.zh.hint" : "noteTaking.auto.hint")}</p>
+              {MLX_NOTES ? (
+                <p className={styles.setupHint}>{t("noteTaking.localAuto")}</p>
+              ) : <>
+                <div className={styles.setupLang}>
+                  <Segmented
+                    value={listen}
+                    onChange={(v) => onListen(/** @type {"EN" | "ZH"} */ (v))}
+                    options={[
+                      { value: "EN", label: t("noteTaking.auto"), hint: t("noteTaking.auto.hint") },
+                      { value: "ZH", label: t("noteTaking.zh"), hint: t("noteTaking.zh.hint") },
+                    ]}
+                  />
+                </div>
+                {/* The hint of the chosen option, in view instead of only on hover. */}
+                <p className={styles.setupHint}>{t(listen === "ZH" ? "noteTaking.zh.hint" : "noteTaking.auto.hint")}</p>
+              </>}
             </section>
             <section className={styles.setupSection}>
               <h3 className={styles.setupLabel}>{t("noteTaking.summaryLang")}</h3>

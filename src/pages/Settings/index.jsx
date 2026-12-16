@@ -11,6 +11,7 @@ import Storage from "@components/Storage";
 import SummarySource from "@components/SummarySource";
 import { useSummarySource } from "@hooks/useSummarySource";
 import { useTheme } from "@hooks/useTheme.js";
+import { LIVE_ENABLED } from "@utils/liveCloud";
 import { providerOf } from "@utils/summarySource.js";
 import { useT } from "@i18n";
 import { LinkButton, PageHeader, Segmented, Select, Switch, TextField, cx } from "@components/shared";
@@ -230,7 +231,9 @@ export default function Settings({ lanes, mode, systemAudio, recording, language
                 {version && <span> · {t("settings.version", { version })}</span>}
               </p>
               <p className="muted">
-                {service
+                {LIVE_ENABLED ? t(service ? "app.cloud.privacyBoth" : "app.cloud.privacy", {
+                  name: service?.custom ? t("summarySource.custom") : service?.name ?? "",
+                }) : service
                   ? t("settings.aboutWithKey", { name: service.custom ? t("summarySource.custom") : service.name })
                   : t("settings.aboutPrivate")}
               </p>

@@ -106,7 +106,7 @@ function groupSummary(checks) {
  *   here (the add-on for the language being heard). `expanded`: the groups are visible from the start.
  *   `className`: one more class to place it where it goes.
  */
-export default function Diagnostics({ mode, systemAudio = false, onFixed, onlyProblems = false, required = [], expanded = false, className }) {
+export default function Diagnostics({ notesAsr = false, cloudOnly = false, mode, systemAudio = false, onFixed, onlyProblems = false, required = [], expanded = false, className }) {
   const t = useT();
   /** @type {[import("@utils/api").Check[], Function]} */
   const [allChecks, setChecks] = useState([]);
@@ -124,7 +124,7 @@ export default function Diagnostics({ mode, systemAudio = false, onFixed, onlyPr
   const own = mode === "call" && ownStatus ? ownVoiceCheck(ownStatus, lang) : null;
   // In video mode the microphone is not used: it is not a problem and does not need to be shown.
   const checks = [
-    ...allChecks.filter((c) => !(mode === "video" && c.id === "microphone") && !(systemAudio && BLACKHOLE_CAPTURE.has(c.id))),
+    ...allChecks.filter((c) => !(notesAsr && ["listener", "sense_voice"].includes(c.id)) && !(cloudOnly && ["listener", "translator", "sense_voice", "espeak", "voice_model"].includes(c.id)) && !(mode === "video" && c.id === "microphone") && !(systemAudio && BLACKHOLE_CAPTURE.has(c.id))),
     // Only next to the backend's checks, so the panel doesn't show them alone while those load.
     ...(allChecks.length ? [summary, own].filter(Boolean) : []),
   ];

@@ -42,8 +42,12 @@ Details that matter:
 - The stereo mix is folded to **mono**, and delivered in blocks of 4096 samples.
 - On Windows, WASAPI delivers nothing while the device is silent; the capture
   **fills those gaps with zeros** so the timing stays right.
-- The user keeps hearing everything through their usual output: the capture is
-  a copy, not a detour.
+- Ordinary capture leaves native playback alone. With Gemini Listen voice
+  playback, macOS mutes the tapped sources while the tap runs. Lingora mixes
+  their stereo output with translated speech on the selected playback device.
+  Only the full-level mono tap feeds Gemini. Stopping releases the tap.
+  A selected app matches active audio processes by bundle ID at startup.
+  Browser tabs can share a process. A missing selection fails closed.
 
 Extra guards against loops (`src/utils/lanes.js`):
 - `feedsCapture`: outputs that would end up in the capture (BlackHole, an old

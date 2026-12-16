@@ -31,7 +31,7 @@ export default function LaneSettings({ lane, running, inputs, outputs, systemAud
       </label>
       <label className="field">
         <span>{t("app.devices.outputTo")}</span>
-        <select value={lane.outputDevice} onChange={(e) => onChange({ outputDevice: e.target.value })} disabled={running}>
+        <select value={lane.outputDevice} onChange={(e) => onChange({ outputDevice: e.target.value })} disabled={running || (lane.cloud && lane.direction === "local_to_remote")}>
           <option value="">
             {tapsMac && lane.direction === "remote_to_local" ? t("app.devices.outputRecommended") : t("app.lane.output.default")}
           </option>
@@ -54,7 +54,7 @@ export default function LaneSettings({ lane, running, inputs, outputs, systemAud
           }}
         />
       )}
-      {lane.direction === "local_to_remote" && <OwnVoice running={running} inputDeviceId={lane.inputDeviceId} />}
+      {lane.direction === "local_to_remote" && !lane.cloud && <OwnVoice running={running} inputDeviceId={lane.inputDeviceId} />}
       {running && <p className="settings-note">{t("app.devices.stopToChange")}</p>}
     </div>
   );

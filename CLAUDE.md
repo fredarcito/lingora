@@ -5,7 +5,7 @@ decisiones que el usuario ya tomó. Si una tarea choca con algo de aquí,
 **para y pregunta**; no lo "mejores" por tu cuenta.
 
 Lingora es una app de escritorio (Tauri 2 + React, sin TypeScript) para Mac
-que traduce en vivo vídeos y llamadas, y guarda notas con resumen. Todo se
+que traduce en vivo vídeos y llamadas, y guarda notas con resumen. Por defecto se
 procesa en el Mac: la escucha, la traducción, la voz y la distinción de
 personas.
 
@@ -91,14 +91,22 @@ documentación o su código).
 
 ## 3. Decisiones del usuario
 
-- **Todo local.** No añadas llamadas a servicios en la nube. El resumen de
-  notas es local por defecto (`summarizer.rs`, Qwen3.5-4B). La única
-  excepción: resumir con la **clave de IA del propio usuario**
-  (`summary_cloud.rs`), que él activa, recomendada en equipos con menos de
-  8 GB, y que pide permiso la primera vez con cada servicio.
-  - La clave **nunca** va dentro de la app ni en el código. Vive solo en el
-    llavero (`keyring`), una por servicio. `LINGORA_SUMMARY_KEY` es solo un
-    respaldo para desarrollo.
+- **Todo local por defecto.** No añadas llamadas a servicios en la nube
+  fuera de estas dos excepciones opcionales con la clave del propio usuario.
+  - El resumen de notas es local por defecto (`summarizer.rs`, Qwen3.5-4B).
+    El usuario puede activar el resumen en la nube (`summary_cloud.rs`),
+    recomendado en equipos con menos de 8 GB. Se pide permiso la primera
+    vez con cada servicio.
+  - La traducción en vivo con Gemini (`live_cloud.rs`, desarrollo en Mac)
+    solo envía a Google el audio del carril que el usuario activa en la
+    nube. Antes del primer envío se pide permiso para esa fuente de audio,
+    independiente del permiso para resumir. «Tomar notas» sigue siendo local.
+  - La clave **nunca** va dentro de la app ni en el código ni en archivos.
+    Vive en el llavero (`keyring`), una por servicio. Gemini comparte su
+    clave entre resumen y traducción. Las variables de respaldo son solo
+    para desarrollo. `LINGORA_SUMMARY_KEY` se reserva para el resumen.
+    La traducción acepta `LINGORA_LIVE_GEMINI_KEY` o `GEMINI_API_KEY`.
+    Arranca con `pnpm dev:gemini` para habilitarla junto con las llamadas.
   - Los servicios se nombran en la interfaz (OpenAI, Claude…); los modelos,
     no (salvo el campo opcional «modelo»).
 - **Sin instalar programas.** Quien usa la app no debe instalar nada aparte
@@ -173,6 +181,8 @@ documentación o su código).
   los idiomas sin voz natural (motor e interfaz hechos; faltan más idiomas).
 - `docs/plan-plantillas-resumen.md`: plantillas de resumen (fase 1 hecha;
   las plantillas propias, en su fase 2).
+- `docs/plan-traduccion-nube.md`: traducción en vivo opcional con Gemini
+  por carril (desarrollo en Mac, probada con voz sintética, falta una llamada real).
 - `docs/plan-resumen-nube.md`: resumir con la clave de IA del propio usuario
   (opcional; recomendado en equipos con poca RAM). Hecho; falta probar cada servicio.
 - `docs/plan-creditos.md`: la pantalla de licencias de terceros (hecho; lo que quedó, en su «Pending»).

@@ -195,6 +195,15 @@ export function errorMessage(e) {
 }
 
 export const api = {
+  liveStart: (options, receive) => {
+    const events = new Channel();
+    events.onmessage = receive;
+    return invoke("live_start", { options, events });
+  },
+  liveStop: (direction) => invoke("live_stop", { direction }),
+  liveSources: () => invoke("live_sources"),
+  liveVolume: (direction, volume, mix = null) => invoke("live_volume", { direction, volume, mix }),
+  liveKeyStatus: () => invoke("live_key_status"),
   /**
    * Transcribes a piece of audio.
    * @param {Uint8Array} wav @param {Direction} direction
@@ -318,6 +327,10 @@ export const api = {
    * @returns {Promise<boolean>} Whether it is available.
    */
   listenWarmUp: (lang) => invoke("listen_warm_up", { lang }),
+  notesAsrStart: () => invoke("notes_asr_start"),
+  notesAsrListen: (samples) =>
+    invoke("notes_asr_listen", new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength)),
+  notesAsrStop: () => invoke("notes_asr_stop"),
   /**
    * Releases the listening and translation models to free memory. They
    * reload when starting again. @returns {Promise<void>}

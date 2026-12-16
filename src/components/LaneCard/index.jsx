@@ -10,6 +10,9 @@ import { useAudioRoute } from "@hooks/useAudioRoute";
 import { useLightDevice } from "@hooks/useLightDevice";
 import { echoPossible } from "@utils/route";
 import { t, useT } from "@i18n";
+import LiveSettings from "@components/LiveSettings";
+import LiveMixer from "@components/LiveMixer";
+import { LIVE_ENABLED, LISTEN } from "@utils/liveCloud";
 import Captions from "@components/Captions";
 import LiveStatus from "@components/LiveStatus";
 import PeoplePanel from "@components/PeoplePanel";
@@ -61,10 +64,14 @@ const voiceCache = new Map();
  * Lane card: header, main control, settings (in a dialog) and the
  * translations as subtitles (the most recent one at the bottom, highlighted).
  */
-export default function LaneCard({ lane, compact, original, onOriginal, state: s, meter, volume, inputs, onToggle, onChange, onVolume, saveNotes, onSaveNotes, floating, onFloating, onOpenSettings, multiVoice }) {
+export default function LaneCard({ lane, micMode, onMicMode, mix, onMix, onEngine, compact, original, onOriginal, state: s, meter, volume, inputs, onToggle, onChange, onVolume, saveNotes, onSaveNotes, floating, onFloating, onOpenSettings, multiVoice }) {
   const t = useT();
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const closeSettings = useCallback(() => setSettingsOpen(false), []);
+  const [mixerOpen, setMixerOpen] = useState(false);
+  const closeSettings = useCallback(() => {
+    setSettingsOpen(false);
+    setMixerOpen(false);
+  }, []);
   const [detailsId, setDetailsId] = useState(null);
   const [showHistory, setShowHistory] = useState(false);
   /** @type {[import("@utils/api").VoiceInfo[], Function]} */
@@ -73,7 +80,7 @@ export default function LaneCard({ lane, compact, original, onOriginal, state: s
 
   // The voices of the language; they are checked again when returning to the app in case one was downloaded.
   useEffect(() => {
-    if (!settingsOpen) return;
+    if (!settingsOpen || lane.cloud) return;
     const load = () =>
       api
         .voices(target)
@@ -89,12 +96,12 @@ export default function LaneCard({ lane, compact, original, onOriginal, state: s
       window.removeEventListener("focus", load);
       window.removeEventListener(VOICES_CHANGED, load);
     };
-  }, [settingsOpen, target]);
+  }, [settingsOpen, target, lane.cloud]);
   // The speakers add-on may have been downloaded meanwhile (Diagnostics).
   const refreshMulti = multiVoice?.refresh;
   useEffect(() => {
-    if (settingsOpen) refreshMulti?.();
-  }, [settingsOpen, refreshMulti]);
+    if (settingsOpen && !lane.cloud) refreshMulti?.();
+  }, [settingsOpen, refreshMulti, lane.cloud]);
   const latestId = s.history[0]?.id;
   // Older entries no longer keep their audio (`addToHistory`): Details shows only the times.
   const detailsAudio = useObjectUrl(s.history.find((h) => h.id === detailsId)?.source_wav, "audio/wav");
@@ -121,8 +128,9 @@ export default function LaneCard({ lane, compact, original, onOriginal, state: s
   const level = s.running && meter ? Math.min(1, Math.sqrt(meter.level) * 3) : 0;
   const barsMode = !s.running || noSignal ? null : meter?.speaking ? "isSpeaking" : "isListening";
   const entries = [...s.history].reverse();
-  const same = lane.sourceLang === lane.targetLang;
+  const same = !lane.cloud && lane.sourceLang === lane.targetLang;
   const speaks = lane.speak && !same;
+  const mixing = speaks && lane.cloud;
   // If the chosen gender has no voice in this language, Rust uses the other one.
   const voice =
     lane.voice === "multi" && multiVoice ? "multi" : lane.voices[lane.voice] ? lane.voice : lane.voices.female ? "female" : "male";
@@ -158,12 +166,44 @@ export default function LaneCard({ lane, compact, original, onOriginal, state: s
     if (value !== "original") onChange({ showSource: value === "both" });
   };
 
+  const subtitleRow = settingsOpen && (
+    <div className={styles.settingRow}>
+      <span className={styles.settingLabel}>{t("app.lane.subtitles")}</span>
+      <Segmented
+        value={subtitles}
+        onChange={chooseSubtitles}
+        options={subtitleOptions.map(([value, label, hint]) => ({ value, label, hint }))}
+      />
+    </div>
+  );
+  const devicesRow = settingsOpen && (
+    <div className={styles.settingRow}>
+      <span className={styles.settingLabel}>{t("app.lane.audio")}</span>
+      <button
+        className={styles.settingSummary}
+        onClick={() => {
+          closeSettings();
+          onOpenSettings();
+        }}
+      >
+        <span className={styles.settingSummaryText}>
+          {inputName}
+          {speaks && ` → ${lane.outputDevice || t("app.lane.output.default")}`}
+        </span>
+        <span className={styles.settingMore}>{t("app.lane.audio.change")}</span>
+      </button>
+    </div>
+  );
+  const mixer = mixing && (
+    <LiveMixer outgoing={lane.direction !== LISTEN} mix={mix} onMix={onMix} volume={volume} onVolume={onVolume} />
+  );
+
   return (
     <section className={cx(styles.lane, LANE_CLASS[lane.direction], s.running && styles.isRunning, compact && styles.isCompact)}>
       <header className={styles.laneHead}>
         <div>
           <div className={styles.langs}>
-            <span>{lane.sourceLang}</span>
+            <span>{lane.cloud ? t("app.cloud.auto") : lane.sourceLang}</span>
             {same ? (
               <span className={styles.langsNote}>{t("app.lane.sameLang")}</span>
             ) : (
@@ -173,7 +213,7 @@ export default function LaneCard({ lane, compact, original, onOriginal, state: s
               </>
             )}
           </div>
-          <h2>{lane.title}</h2>
+          <h2>{lane.title}{lane.cloud && t("app.cloud.badge")}</h2>
           <p className="muted">{lane.subtitle}</p>
         </div>
         <div className={styles.laneHeadActions}>
@@ -206,17 +246,15 @@ export default function LaneCard({ lane, compact, original, onOriginal, state: s
           onClose={closeSettings}
         >
           <div className={cx(styles.settings, LANE_CLASS[lane.direction])}>
+            {LIVE_ENABLED && (
+              <LiveSettings lane={lane} busy={s.running || s.starting} onEngine={onEngine} onChange={onChange}
+                micMode={micMode} onMicMode={onMicMode} mix={mix} onMix={onMix}
+                mixer={mixer} devices={devicesRow} subtitles={subtitleRow} />
+            )}
             {/* The essentials: what you see and what you hear. */}
-            <div className={styles.settingRow}>
-              <span className={styles.settingLabel}>{t("app.lane.subtitles")}</span>
-              <Segmented
-                value={subtitles}
-                onChange={chooseSubtitles}
-                options={subtitleOptions.map(([value, label, hint]) => ({ value, label, hint }))}
-              />
-            </div>
+            {!lane.cloud && subtitleRow}
             {/* In "Original" it stays, so the voice can be turned back on without leaving it. */}
-            {(!same || original === true) && (
+            {!lane.cloud && (!same || original === true) && (
               <div className={styles.settingRow}>
                 <span className={styles.settingLabel}>{t("app.lane.voice")}</span>
                 <Segmented
@@ -271,7 +309,7 @@ export default function LaneCard({ lane, compact, original, onOriginal, state: s
               </div>
             )}
             {/* The specific voice and the speed, at hand; the devices, in Settings. */}
-            {speaks && (
+            {!lane.cloud && speaks && (
               <VoiceControls
                 lane={lane}
                 volume={volume}
@@ -284,27 +322,12 @@ export default function LaneCard({ lane, compact, original, onOriginal, state: s
               />
             )}
             {/* No voice yet: one button downloads the one this computer should use. */}
-            {!same && !lane.voices.female && !lane.voices.male && (
+            {!lane.cloud && !same && !lane.voices.female && !lane.voices.male && (
               <VoiceOffer lang={target} gender={lane.voice === "male" ? "male" : "female"} />
             )}
 
             {/* Devices: the app chooses them by itself; they are changed in Settings. */}
-            <div className={styles.settingRow}>
-              <span className={styles.settingLabel}>{t("app.lane.audio")}</span>
-              <button
-                  className={styles.settingSummary}
-                  onClick={() => {
-                    closeSettings();
-                    onOpenSettings();
-                  }}
-                >
-                <span className={styles.settingSummaryText}>
-                  {inputName}
-                  {speaks && ` → ${lane.outputDevice || t("app.lane.output.default")}`}
-                </span>
-                <span className={styles.settingMore}>{t("app.lane.audio.change")}</span>
-              </button>
-            </div>
+            {!lane.cloud && devicesRow}
           </div>
         </Dialog>
       )}
@@ -313,10 +336,10 @@ export default function LaneCard({ lane, compact, original, onOriginal, state: s
         <button
           className={cx(styles.toggle, s.running && styles.isRunning)}
           onClick={onToggle}
-          disabled={s.starting}
-          title={s.running ? t("app.lane.stop") : t("app.lane.start")}
+          disabled={s.starting && !lane.cloud}
+          title={s.running || s.starting ? t("app.lane.stop") : t("app.lane.start")}
         >
-          {s.starting ? <Spinner /> : s.running ? <StopIcon /> : <PlayIcon />}
+          {s.starting && lane.cloud ? <StopIcon /> : s.starting ? <Spinner /> : s.running ? <StopIcon /> : <PlayIcon />}
         </button>
         <div className={styles.controlStatus}>
           <span className={styles.statusText}>{status}</span>
@@ -343,7 +366,12 @@ export default function LaneCard({ lane, compact, original, onOriginal, state: s
             </span>
           ))}
         </div>
-        {speaks ? (
+        {mixing ? (
+          <IconButton small label={lane.title + " · " + t("app.cloud.mixer")} aria-haspopup="dialog"
+            onClick={() => setMixerOpen(true)}>
+            <VolumeIcon />
+          </IconButton>
+        ) : speaks ? (
         <label className={styles.volume} title={t("app.lane.volume")}>
           <VolumeIcon />
           <input
@@ -364,6 +392,13 @@ export default function LaneCard({ lane, compact, original, onOriginal, state: s
         )}
       </div>
 
+      {mixerOpen && mixing && (
+        <Dialog light title={lane.title + " · " + t("app.cloud.mixer")}
+          closeLabel={t("app.lane.settings.close")} onClose={closeSettings}>
+          <div className={cx(styles.settings, LANE_CLASS[lane.direction])}>{mixer}</div>
+        </Dialog>
+      )}
+
       {lane.direction === "local_to_remote" && speaks && !compact && (
         <VirtualMicNotice
           className={cx(styles.notice, styles.noticeWarn)}
@@ -378,7 +413,7 @@ export default function LaneCard({ lane, compact, original, onOriginal, state: s
           {t("app.lane.voiceOffInCall")} <LinkButton onClick={() => onChange({ speak: true })}>{t("app.lane.voiceOffInCall.turnOn")}</LinkButton>
         </p>
       )}
-      {speaks && voice !== "multi" && !compact && (
+      {!lane.cloud && speaks && voice !== "multi" && !compact && (
         <VoiceStruggleNotice
           lang={target}
           gender={voice === "male" ? "male" : "female"}
@@ -386,6 +421,9 @@ export default function LaneCard({ lane, compact, original, onOriginal, state: s
           className={cx(styles.notice, styles.noticeWarn)}
           onUse={(id) => onChange({ voiceIds: { ...lane.voiceIds, [target]: id } })}
         />
+      )}
+      {lane.cloud && lane.direction !== LISTEN && micMode === "natural" && !echoLoop && (
+        <p className={cx(styles.notice, styles.noticeWarn)}>{t("app.cloud.naturalWarning")}</p>
       )}
       {echoLoop && (
         <p className={cx(styles.notice, styles.noticeWarn)}>
@@ -440,16 +478,16 @@ export default function LaneCard({ lane, compact, original, onOriginal, state: s
                 <div className={styles.lineAside}>
                   <time className={styles.lineTime}>{clock(arrived.get(h.id))}</time>
                   {/* Technical data: shown on hover; "voice skipped" is always visible. */}
-                  <button
+                  {!lane.cloud && <button
                     className={cx(styles.lineMeta, (h.skipped || detailsId === h.id) && styles.isVisible)}
                     onClick={() => setDetailsId(detailsId === h.id ? null : h.id)}
                   >
                     {h.lagSecs === null
                       ? t("app.lane.soon")
                       : t(h.skipped ? "app.lane.lagSkipped" : "app.lane.lag", { secs: h.lagSecs.toFixed(1) })}
-                  </button>
+                  </button>}
                 </div>
-                {detailsId === h.id && (
+                {!lane.cloud && detailsId === h.id && (
                   <div className={styles.details}>
                     <p>
                       {t("app.lane.details", { dur: h.source_duration_secs.toFixed(1), stt: h.stt_ms, tr: h.translate_ms })}

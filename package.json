@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:gemini": "LINGORA_LIVE_ENV_FILE=\"$(git rev-parse --path-format=absolute --git-common-dir)/../.env\" VITE_LIVE_GEMINI=true VITE_CALL_MODE=true tauri dev",
     "build": "vite build",
     "preview": "vite preview",
     "tauri": "tauri",

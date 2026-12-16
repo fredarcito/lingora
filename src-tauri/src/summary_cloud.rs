@@ -230,7 +230,7 @@ fn keychain_entry(provider: Provider) -> Result<keyring::Entry> {
     keyring::Entry::new(KEYCHAIN_SERVICE, provider.id()).map_err(|e| Error::Notes(format!("no se pudo abrir el llavero: {e}")))
 }
 
-fn stored_key(provider: Provider) -> Option<String> {
+pub(crate) fn stored_key(provider: Provider) -> Option<String> {
     keychain_entry(provider).ok()?.get_password().ok().filter(|k| !k.trim().is_empty())
 }
 
@@ -293,7 +293,7 @@ fn hint(key: &str) -> Option<String> {
 /// choose from. A custom server is checked with its URL; without a key
 /// nothing is saved (and its list may be empty if it has none).
 #[tauri::command]
-pub async fn summary_key_set(provider: String, key: String, base_url: Option<String>) -> Result<Vec<String>> {
+pub async fn summary_key_set(provider: String, key: String, base_url: Option<String>, live: tauri::State<'_, crate::live_cloud::Sessions>) -> Result<Vec<String>> {
     let provider = self::provider(&provider)?;
     let key = key.trim().to_string();
     if key.is_empty() && !provider.key_optional() {
@@ -307,6 +307,7 @@ pub async fn summary_key_set(provider: String, key: String, base_url: Option<Str
         .await
         .map_err(|e| Error::Notes(format!("no se pudo guardar en el llavero: {e}")))??;
     }
+    if provider == Provider::Gemini { live.stop_all(); }
     Ok(models)
 }
 
@@ -402,14 +403,16 @@ fn text_models(json: &Value) -> Vec<String> {
 
 /// Deletes the service's key from the keychain (if there was none, nothing happens).
 #[tauri::command]
-pub async fn summary_key_clear(provider: String) -> Result<()> {
+pub async fn summary_key_clear(provider: String, live: tauri::State<'_, crate::live_cloud::Sessions>) -> Result<()> {
     let provider = self::provider(&provider)?;
     tauri::async_runtime::spawn_blocking(move || match keychain_entry(provider)?.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(e) => Err(Error::Notes(format!("no se pudo borrar la clave: {e}"))),
     })
     .await
-    .map_err(|e| Error::Notes(format!("no se pudo borrar la clave: {e}")))?
+    .map_err(|e| Error::Notes(format!("no se pudo borrar la clave: {e}")))??;
+    if provider == Provider::Gemini { live.stop_all(); }
+    Ok(())
 }
 
 /// Opens in the browser the page where the service's key is created.

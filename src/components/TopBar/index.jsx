@@ -16,7 +16,7 @@ import styles from "./styles.module.css";
  *   languages: import("@utils/api").LanguageInfo[], onPair: (pair: import("@app/types").LangPair) => void,
  *   noTranslate: boolean, modeRef?: (el: HTMLElement | null) => void }} props
  */
-export default function TopBar({ mode, onMode, callMode, running, onMenu, pair, languages, onPair, noTranslate, modeRef }) {
+export default function TopBar({ lanes, mode, onMode, callMode, running, onMenu, pair, languages, onPair, noTranslate, modeRef }) {
   const t = useT();
   return (
     <header className="topbar">
@@ -27,6 +27,7 @@ export default function TopBar({ mode, onMode, callMode, running, onMenu, pair, 
         {/* In Take notes it is hidden instead of removed, so the mode selector does not shift. */}
         <div className={cx(styles.pairHold, mode === "notes" && styles.isAway)}>
           <PairBar
+            lanes={lanes}
             pair={pair}
             languages={languages}
             onChange={onPair}

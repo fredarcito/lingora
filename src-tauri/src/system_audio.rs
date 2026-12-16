@@ -4,8 +4,8 @@
 //! A global tap copies what plays on the Mac, except the excluded processes:
 //! Lingora itself is excluded, so its translated voice never gets back into
 //! the capture. The tap is read through a private aggregate device
-//! (only this app sees it) and the user keeps hearing through their usual
-//! output. The first time macOS asks for the "System Audio Recording"
+//! (only this app sees it). Gemini Listen can monitor a selected app or
+//! the whole tap through its own output mixer. The first time macOS asks for the "System Audio Recording"
 //! permission; without it the tap delivers silence, not an error.
 //!
 //! `AudioHardwareCreateProcessTap` and `CATapDescription` are looked up at run
@@ -45,7 +45,7 @@ pub fn start(on_block: impl Fn(Vec<f32>) + Send + 'static) -> Result<Capture> {
     #[cfg(any(target_os = "macos", windows))]
     {
         #[cfg(target_os = "macos")]
-        let (tap, sample_rate) = imp::Tap::start(Box::new(on_block), true, BLOCK_FRAMES)?;
+        let (tap, sample_rate) = imp::Tap::start(Box::new(on_block), true, BLOCK_FRAMES, None, "")?;
         #[cfg(windows)]
         let (tap, sample_rate) = imp::Tap::start(Box::new(on_block))?;
         Ok(Capture { _inner: tap, sample_rate })
@@ -57,12 +57,38 @@ pub fn start(on_block: impl Fn(Vec<f32>) + Send + 'static) -> Result<Capture> {
     }
 }
 
+/// App bundle IDs currently producing audio, for the optional Listen source filter.
+#[tauri::command]
+pub fn live_sources() -> Vec<String> {
+    #[cfg(target_os = "macos")]
+    {
+        let mut apps: Vec<_> = imp::playing_apps().into_iter().map(|(_, app)| app).collect();
+        apps.sort();
+        apps.dedup();
+        apps
+    }
+    #[cfg(not(target_os = "macos"))]
+    Vec::new()
+}
+
+/// The original is monitored locally in stereo. Gemini receives the same
+/// full-level mono signal regardless of the monitoring controls.
+#[cfg(target_os = "macos")]
+pub fn start_listen(
+    on_block: impl Fn(Vec<f32>) + Send + 'static,
+    monitor: Option<std::sync::Arc<crate::audio::mix::Monitor>>,
+    app: &str,
+) -> Result<Capture> {
+    let (tap, sample_rate) = imp::Tap::start(Box::new(on_block), true, BLOCK_FRAMES, monitor, app)?;
+    Ok(Capture { _inner: tap, sample_rate })
+}
+
 /// Captures everything that plays on the Mac, Lingora included: the echo
 /// canceller's reference (`echo_cancel.rs`). `on_chunk` gets mono chunks as
 /// they arrive (a few ms each), not `BLOCK_FRAMES` blocks.
 #[cfg(target_os = "macos")]
 pub fn start_reference(on_chunk: impl Fn(Vec<f32>) + Send + 'static) -> Result<Capture> {
-    let (tap, sample_rate) = imp::Tap::start(Box::new(on_chunk), false, 1)?;
+    let (tap, sample_rate) = imp::Tap::start(Box::new(on_chunk), false, 1, None, "")?;
     Ok(Capture { _inner: tap, sample_rate })
 }
 
@@ -135,33 +161,68 @@ mod imp {
         (st == 0 && object != kAudioObjectUnknown).then_some(object)
     }
 
-    /// Creates the global stereo tap, without this process if `exclude_self`.
-    /// Returns its ID and its UUID.
-    fn create_tap(exclude_self: bool) -> Result<(AudioObjectID, String)> {
+    pub(super) fn playing_apps() -> Vec<(AudioObjectID, String)> {
+        let Some(own) = own_process_object() else { return Vec::new() };
+        let addr = address(kAudioHardwarePropertyProcessObjectList);
+        let mut size = 0;
+        let system = kAudioObjectSystemObject;
+        unsafe {
+            if AudioObjectGetPropertyDataSize(system, &addr, 0, std::ptr::null(), &mut size) != 0 || size == 0 {
+                return Vec::new();
+            }
+        }
+        let mut ids = vec![0u32; size as usize / std::mem::size_of::<AudioObjectID>()];
+        unsafe {
+            if AudioObjectGetPropertyData(system, &addr, 0, std::ptr::null(), &mut size, ids.as_mut_ptr().cast()) != 0 {
+                return Vec::new();
+            }
+        }
+        ids.into_iter().filter(|&id| id != own && id != kAudioObjectUnknown &&
+            get(id, kAudioProcessPropertyIsRunningOutput, 0u32) == Some(1))
+            .filter_map(|id| {
+                let bundle = crate::audio::macos::string_property(id, kAudioProcessPropertyBundleID)?;
+                (!bundle.is_empty()).then_some((id, bundle))
+            }).collect()
+    }
+
+    /// An explicit app selection must never silently widen to all system audio.
+    fn create_tap(exclude_self: bool, monitor: bool, app: &str) -> Result<(AudioObjectID, String)> {
         let create = symbol("AudioHardwareCreateProcessTap");
         if create.is_null() {
             return Err(Error::Audio("este Mac no permite capturar el audio del sistema (hace falta macOS 14.2)".into()));
         }
         let create: CreateTap = unsafe { std::mem::transmute(create) };
 
-        let excluded: Vec<CFNumber> = if exclude_self {
+        let specific = !app.is_empty();
+        let objects: Vec<CFNumber> = if specific {
+            playing_apps().into_iter().filter(|(_, bundle)| bundle == app)
+                .map(|(id, _)| CFNumber::from(id as i32)).collect()
+        } else if exclude_self {
             own_process_object().map(|id| CFNumber::from(id as i32)).into_iter().collect()
         } else {
             Vec::new()
         };
-        if exclude_self && excluded.is_empty() {
+        if objects.is_empty() && (specific || monitor) {
+            return Err(Error::Audio("audio source unavailable".into()));
+        }
+        if exclude_self && objects.is_empty() {
             tracing::warn!("no se encontró el proceso de Lingora en Core Audio: su voz entrará en la captura");
         }
-        let excluded = CFArray::from_CFTypes(&excluded);
+        let processes = CFArray::from_CFTypes(&objects);
+        let init = if specific { "initStereoMixdownOfProcesses:" } else { "initStereoGlobalTapButExcludeProcesses:" };
 
         unsafe {
             let pool = objc_autoreleasePoolPush();
             let desc = msg!(class("CATapDescription"), "alloc");
-            let desc = msg!(desc, "initStereoGlobalTapButExcludeProcesses:", excluded.as_concrete_TypeRef() as Id => Id);
+            let desc = msg!(desc, init, processes.as_concrete_TypeRef() as Id => Id);
             let result = if desc.is_null() {
                 Err(Error::Audio("no se pudo describir la captura del sistema".into()))
             } else {
                 msg!(desc, "setPrivate:", true => bool);
+                if monitor {
+                    // CATapMutedWhenTapped. Native playback resumes as soon as the tap stops reading.
+                    msg!(desc, "setMuteBehavior:", 2isize => isize);
+                }
                 // NSUUID → NSString, toll-free bridged with CFString.
                 let uuid = msg!(msg!(desc, "UUID"), "UUIDString");
                 let uuid = CFString::wrap_under_get_rule(uuid as _).to_string();
@@ -211,6 +272,7 @@ mod imp {
 
     /// What the audio thread shares with the rest: only a channel.
     struct Shared {
+        stereo: bool,
         tx: mpsc::Sender<Vec<f32>>,
     }
 
@@ -240,6 +302,17 @@ mod imp {
                 std::slice::from_raw_parts(b.mData as *const f32, b.mDataByteSize as usize / 4)
             }
         };
+        if shared.stereo {
+            let first = data(&buffers[0]);
+            let samples: Vec<f32> = if n == 1 {
+                let channels = buffers[0].mNumberChannels.max(1) as usize;
+                first.chunks_exact(channels).flat_map(|f| [f[0], *f.get(1).unwrap_or(&f[0])]).collect()
+            } else {
+                first.iter().zip(data(&buffers[1])).flat_map(|(&l, &r)| [l, r]).collect()
+            };
+            let _ = shared.tx.send(samples);
+            return 0;
+        }
         let mono: Vec<f32> = if n == 1 {
             // Intercalado: L R L R…
             let channels = buffers[0].mNumberChannels.max(1) as usize;
@@ -270,8 +343,15 @@ mod imp {
 
     impl Tap {
         /// `on_block` gets blocks of `block` samples (1: each chunk as it arrives).
-        pub fn start(on_block: Box<dyn Fn(Vec<f32>) + Send>, exclude_self: bool, block: usize) -> Result<(Tap, u32)> {
-            let (tap, uuid) = create_tap(exclude_self)?;
+        pub fn start(
+            on_block: Box<dyn Fn(Vec<f32>) + Send>,
+            exclude_self: bool,
+            block: usize,
+            monitor: Option<std::sync::Arc<crate::audio::mix::Monitor>>,
+            app: &str,
+        ) -> Result<(Tap, u32)> {
+            let stereo = monitor.is_some();
+            let (tap, uuid) = create_tap(exclude_self, stereo, app)?;
             let aggregate = match create_aggregate(&uuid) {
                 Ok(id) => id,
                 Err(e) => {
@@ -311,8 +391,14 @@ mod imp {
                         return;
                     }
                     let mut pending = Vec::with_capacity(block * 2);
+                    let mut phase = 0;
                     while let Ok(chunk) = rx.recv() {
-                        pending.extend_from_slice(&chunk);
+                        if let Some(output) = &monitor {
+                            output.feed(&chunk, rate as u32, &mut phase);
+                            pending.extend(chunk.chunks_exact(2).map(|s| (s[0] + s[1]) * 0.5));
+                        } else {
+                            pending.extend_from_slice(&chunk);
+                        }
                         while pending.len() >= block {
                             on_block(pending.drain(..block).collect());
                         }
@@ -320,7 +406,7 @@ mod imp {
                 })
                 .map_err(|e| Error::Audio(format!("no se pudo arrancar la captura: {e}")))?;
 
-            let shared = Box::into_raw(Box::new(Shared { tx }));
+            let shared = Box::into_raw(Box::new(Shared { tx, stereo }));
             let mut proc_id: AudioDeviceIOProcID = None;
             let st = unsafe { AudioDeviceCreateIOProcID(aggregate, Some(io_proc), shared as *mut c_void, &mut proc_id) };
             let mut tap = Tap { tap, aggregate, proc_id, shared };
