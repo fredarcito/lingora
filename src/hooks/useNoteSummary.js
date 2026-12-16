@@ -2,6 +2,7 @@ import { useState } from "react";
 import { api, errorMessage } from "@utils/api";
 import { downloadSummaryModel, useSummaryModel } from "@hooks/useSummaryModel";
 import { notifySummarySource, useSummarySource } from "@hooks/useSummarySource";
+import { notifyNotesChanged } from "@hooks/useNotesList.js";
 import { setActiveSummary } from "@utils/noteRecorder.js";
 import { cloudRequest, hasConsent, storeConsent, storeSummarySource } from "@utils/summarySource.js";
 
@@ -12,7 +13,7 @@ import { cloudRequest, hasConsent, storeConsent, storeSummarySource } from "@uti
  * @param {string} id The note's id.
  * @param {{
  *   setNote: (update: (prev: import("@utils/api").Note | null) => import("@utils/api").Note | null) => void,
- *   setTab: (update: (current: "summary" | "map" | "transcript" | null) => "summary" | "map" | "transcript" | null) => void,
+ *   setTab: (update: (current: "summary" | "map" | "chat" | "transcript" | null) => "summary" | "map" | "chat" | "transcript" | null) => void,
  * }} page
  */
 export function useNoteSummary(id, { setNote, setTab }) {
@@ -42,6 +43,8 @@ export function useNoteSummary(id, { setNote, setTab }) {
     setTab((current) => (current === "map" ? current : "summary"));
     try {
       await api.noteSummarize(id, cloud);
+      // It may finish after going back to the list: its «Resumen» badge.
+      notifyNotesChanged();
       const n = await api.noteRead(id);
       setNote((prev) => (prev ? { ...prev, summary: n.summary } : n));
       setActiveSummary(id, n.summary);

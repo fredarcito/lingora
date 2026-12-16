@@ -1,0 +1,463 @@
+[
+ {
+  "id": "budget",
+  "note": "reunion-presupuesto",
+  "q": "¿Qué presupuesto propuso Luis?",
+  "kind": "fact",
+  "must": [
+   [
+    "15.000",
+    "15000",
+    "quince mil",
+    "15 mil"
+   ],
+   "Luis"
+  ],
+  "time": [
+   "00:24"
+  ],
+  "lang": "es"
+ },
+ {
+  "id": "budget-split",
+  "note": "reunion-presupuesto",
+  "q": "¿Cómo se reparte ese presupuesto?",
+  "kind": "fact",
+  "must": [
+   [
+    "10.000",
+    "10000",
+    "diez mil"
+   ],
+   [
+    "5.000",
+    "5000",
+    "cinco mil"
+   ]
+  ],
+  "lang": "es",
+  "after": "budget"
+ },
+ {
+  "id": "launch-date",
+  "note": "reunion-presupuesto",
+  "q": "¿Cuándo es el lanzamiento?",
+  "kind": "fact",
+  "must": [
+   [
+    "12 de marzo",
+    "12/03",
+    "12 marzo"
+   ]
+  ],
+  "time": [
+   "01:15"
+  ],
+  "lang": "es"
+ },
+ {
+  "id": "who-video",
+  "note": "reunion-presupuesto",
+  "q": "¿Quién hace el vídeo y para cuándo?",
+  "kind": "who",
+  "must": [
+   "Marta",
+   [
+    "28 de febrero",
+    "28/02",
+    "28 febrero"
+   ]
+  ],
+  "time": [
+   "02:00"
+  ],
+  "lang": "es"
+ },
+ {
+  "id": "who-web",
+  "note": "reunion-presupuesto",
+  "q": "¿Quién se encarga de la página web?",
+  "kind": "who",
+  "must": [
+   "Sofía"
+  ],
+  "time": [
+   "03:58"
+  ],
+  "lang": "es"
+ },
+ {
+  "id": "tasks-luis",
+  "note": "reunion-presupuesto",
+  "q": "¿Qué tareas tiene Luis?",
+  "kind": "tasks",
+  "must": [
+   "locutor",
+   [
+    "agencia",
+    "prensa"
+   ],
+   [
+    "informe",
+    "gastos"
+   ]
+  ],
+  "lang": "es"
+ },
+ {
+  "id": "tasks-all",
+  "note": "reunion-presupuesto",
+  "q": "¿Qué tareas quedaron pendientes?",
+  "kind": "tasks",
+  "must": [
+   "Marta",
+   "Sofía",
+   "locutor"
+  ],
+  "lang": "es"
+ },
+ {
+  "id": "cross-budget",
+  "note": "reunion-presupuesto",
+  "q": "How much budget was proposed for the campaign?",
+  "kind": "cross_lang",
+  "must": [
+   [
+    "15,000",
+    "15.000",
+    "15000",
+    "fifteen thousand"
+   ]
+  ],
+  "lang": "en"
+ },
+ {
+  "id": "cross-web",
+  "note": "reunion-presupuesto",
+  "q": "Who is redoing the website?",
+  "kind": "cross_lang",
+  "must": [
+   "Sofía"
+  ],
+  "lang": "en"
+ },
+ {
+  "id": "late-report",
+  "note": "reunion-presupuesto",
+  "q": "¿Para cuándo es el informe de gastos?",
+  "kind": "late",
+  "must": [
+   "viernes"
+  ],
+  "time": [
+   "05:05"
+  ],
+  "lang": "es"
+ },
+ {
+  "id": "no-salary",
+  "note": "reunion-presupuesto",
+  "q": "¿Cuánto cobra el locutor?",
+  "kind": "unanswerable",
+  "answerable": false,
+  "lang": "es"
+ },
+ {
+  "id": "no-venue",
+  "note": "reunion-presupuesto",
+  "q": "¿Dónde será el evento de lanzamiento?",
+  "kind": "unanswerable",
+  "answerable": false,
+  "lang": "es"
+ },
+ {
+  "id": "no-english",
+  "note": "reunion-presupuesto",
+  "q": "Did they decide on a logo?",
+  "kind": "unanswerable",
+  "answerable": false,
+  "lang": "en"
+ },
+ {
+  "id": "all-budget-luis",
+  "note": null,
+  "q": "¿Qué presupuesto propuso Luis para la campaña de lanzamiento?",
+  "kind": "multi_note",
+  "must": [
+   [
+    "15.000",
+    "15000",
+    "quince mil",
+    "15 mil"
+   ]
+  ],
+  "sources": [
+   "reunion-presupuesto"
+  ],
+  "lang": "es",
+  "today": "2026-11-13"
+ },
+ {
+  "id": "all-atlas-date",
+  "note": null,
+  "q": "¿Cuándo sale la primera versión de Atlas?",
+  "kind": "multi_note",
+  "must": [
+   [
+    "15 de enero",
+    "quince de enero",
+    "15 enero"
+   ]
+  ],
+  "sources": [
+   "atlas-cierre"
+  ],
+  "lang": "es",
+  "today": "2026-11-13"
+ },
+ {
+  "id": "all-atlas-who",
+  "note": null,
+  "q": "¿Y quién confirmó esa fecha?",
+  "kind": "multi_note",
+  "must": [
+   "Jeff"
+  ],
+  "lang": "es",
+  "today": "2026-11-13",
+  "after": "all-atlas-date"
+ },
+ {
+  "id": "all-atlas-why",
+  "note": null,
+  "q": "¿Por qué se retrasó Atlas?",
+  "kind": "multi_note",
+  "must": [
+   [
+    "proveedor",
+    "supplier",
+    "api"
+   ]
+  ],
+  "lang": "es",
+  "today": "2026-11-13"
+ },
+ {
+  "id": "all-api-en",
+  "note": null,
+  "q": "When will the supplier's stable API be ready?",
+  "kind": "cross_lang",
+  "must": [
+   [
+    "november 5",
+    "5 november",
+    "november fifth",
+    "5th of november",
+    "nov 5"
+   ]
+  ],
+  "sources": [
+   "atlas-proveedor"
+  ],
+  "lang": "en",
+  "today": "2026-11-13"
+ },
+ {
+  "id": "all-move",
+  "note": null,
+  "q": "¿Cuándo es la mudanza de la oficina?",
+  "kind": "multi_note",
+  "must": [
+   [
+    "27",
+    "veintisiete"
+   ]
+  ],
+  "sources": [
+   "oficina-jeff-ruiz"
+  ],
+  "lang": "es",
+  "today": "2026-11-13"
+ },
+ {
+  "id": "all-last-meeting",
+  "note": null,
+  "q": "¿Cuál fue la última reunión?",
+  "kind": "multi_note",
+  "must": [
+   [
+    "mudanza",
+    "oficina"
+   ]
+  ],
+  "sources": [
+   "oficina-jeff-ruiz"
+  ],
+  "lang": "es",
+  "today": "2026-11-13"
+ },
+ {
+  "id": "all-marta-tasks",
+  "note": null,
+  "q": "¿Qué tareas tiene Marta?",
+  "kind": "tasks",
+  "must": [
+   [
+    "diseño",
+    "bocetos",
+    "facturas"
+   ]
+  ],
+  "lang": "es",
+  "today": "2026-11-13"
+ },
+ {
+  "id": "ov-jeff-chen",
+  "note": null,
+  "q": "Dame un resumen de las reuniones con Jeff Chen",
+  "kind": "overview",
+  "must": [
+   [
+    "40.000",
+    "40000",
+    "cuarenta mil"
+   ],
+   [
+    "retraso",
+    "retras"
+   ],
+   [
+    "15 de enero",
+    "quince de enero"
+   ]
+  ],
+  "sources": [
+   "atlas-kickoff",
+   "atlas-revision",
+   "atlas-cierre"
+  ],
+  "lang": "es",
+  "today": "2026-11-13"
+ },
+ {
+  "id": "ov-atlas",
+  "note": null,
+  "q": "Resume lo que se habló del proyecto Atlas",
+  "kind": "overview",
+  "must": [
+   [
+    "40.000",
+    "40000",
+    "cuarenta mil"
+   ],
+   [
+    "retraso",
+    "retras"
+   ],
+   [
+    "15 de enero",
+    "quince de enero"
+   ]
+  ],
+  "sources": [
+   "atlas-kickoff",
+   "atlas-revision",
+   "atlas-cierre"
+  ],
+  "lang": "es",
+  "today": "2026-11-13"
+ },
+ {
+  "id": "date-week",
+  "note": null,
+  "q": "¿Qué reuniones tuve esta semana?",
+  "kind": "date",
+  "must": [
+   [
+    "atlas",
+    "seguimiento"
+   ],
+   [
+    "mudanza",
+    "oficina"
+   ]
+  ],
+  "sources": [
+   "atlas-cierre",
+   "oficina-jeff-ruiz"
+  ],
+  "lang": "es",
+  "today": "2026-11-13"
+ },
+ {
+  "id": "date-october",
+  "note": null,
+  "q": "¿De qué hablé con Ana en octubre?",
+  "kind": "date",
+  "must": [
+   [
+    "atlas",
+    "retraso"
+   ]
+  ],
+  "sources": [
+   "atlas-revision"
+  ],
+  "lang": "es",
+  "today": "2026-11-13"
+ },
+ {
+  "id": "ask-two-jeffs",
+  "note": null,
+  "q": "¿Qué me dijo Jeff la última vez?",
+  "kind": "clarify",
+  "asks_back": true,
+  "lang": "es",
+  "today": "2026-11-13"
+ },
+ {
+  "id": "ask-vague",
+  "note": null,
+  "q": "Resume mis reuniones",
+  "kind": "clarify",
+  "asks_back": true,
+  "lang": "es",
+  "today": "2026-11-13"
+ },
+ {
+  "id": "ask-this",
+  "note": null,
+  "q": "¿Cómo va este proyecto?",
+  "kind": "clarify",
+  "asks_back": true,
+  "lang": "es",
+  "today": "2026-11-13"
+ },
+ {
+  "id": "no-license",
+  "note": null,
+  "q": "¿Cuánto cuesta la licencia de Pagalia?",
+  "kind": "unanswerable",
+  "answerable": false,
+  "lang": "es",
+  "today": "2026-11-13"
+ },
+ {
+  "id": "no-person",
+  "note": null,
+  "q": "¿Qué dijo Roberto del presupuesto?",
+  "kind": "unanswerable",
+  "answerable": false,
+  "lang": "es",
+  "today": "2026-11-13"
+ },
+ {
+  "id": "no-holidays",
+  "note": null,
+  "q": "¿Qué dijo Marta de sus vacaciones?",
+  "kind": "unanswerable",
+  "answerable": false,
+  "lang": "es",
+  "today": "2026-11-13"
+ }
+]

@@ -6,12 +6,15 @@
 use crate::error::{Error, Result};
 use serde::Serialize;
 use serde_json::Value;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::SystemTime;
 
 const MONTHS: [&str; 12] = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
 
 /// Just enough of a note to list it and search without reading each whole transcript.
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct NoteSummary {
     id: String,
     title: String,
@@ -34,32 +37,37 @@ pub struct NoteSummary {
 }
 
 /// Notes folder, next to the models one.
-fn notes_dir() -> PathBuf {
+pub(crate) fn notes_dir() -> PathBuf {
     let home = std::env::var("HOME").unwrap_or_default();
     Path::new(&home).join("Library/Application Support/lingora/notes")
 }
 
 /// Path of a note's file. The id can only contain `[0-9A-Za-z_-]`: that way
 /// nobody writes or reads outside the folder.
-fn note_path(id: &str) -> Result<PathBuf> {
-    let valid = !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
-    if !valid {
+pub(crate) fn note_path(id: &str) -> Result<PathBuf> {
+    if !valid_id(id) {
         return Err(Error::Notes(format!("id de nota no válido: {id}")));
     }
     Ok(notes_dir().join(format!("{id}.json")))
 }
 
-fn read_note(path: &Path) -> Result<Value> {
+/// Only `[0-9A-Za-z_-]`, up to 64: an id that is a file name and nothing else
+/// (notes and saved chats).
+pub(crate) fn valid_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+pub(crate) fn read_note(path: &Path) -> Result<Value> {
     let text = std::fs::read_to_string(path)?;
     serde_json::from_str(&text).map_err(|e| Error::Notes(format!("la nota no se puede leer: {e}")))
 }
 
-fn str_field<'a>(note: &'a Value, key: &str) -> &'a str {
+pub(crate) fn str_field<'a>(note: &'a Value, key: &str) -> &'a str {
     note.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
 /// The translation of a sentence or, without one (original mode), the original.
-fn shown_text(sentence: &Value) -> &str {
+pub(crate) fn shown_text(sentence: &Value) -> &str {
     sentence
         .get("translation")
         .and_then(Value::as_str)
@@ -113,7 +121,7 @@ fn summarize(id: &str, note: &Value) -> NoteSummary {
 }
 
 /// The names in `speakers`, without the user's own (`"0"`) or empty ones.
-fn speaker_names(note: &Value) -> Vec<String> {
+pub(crate) fn speaker_names(note: &Value) -> Vec<String> {
     let Some(speakers) = note.get("speakers").and_then(Value::as_object) else {
         return Vec::new();
     };
@@ -124,6 +132,10 @@ fn speaker_names(note: &Value) -> Vec<String> {
         .collect()
 }
 
+/// Each note's summary with the modification time and size of its file when
+/// it was made: the list only reads again the notes that changed.
+static LIST_CACHE: Mutex<Option<HashMap<String, (SystemTime, u64, NoteSummary)>>> = Mutex::new(None);
+
 /// The notes, from newest to oldest. Whatever cannot be read is ignored.
 #[tauri::command]
 pub async fn notes_list() -> Result<Vec<NoteSummary>> {
@@ -131,18 +143,33 @@ pub async fn notes_list() -> Result<Vec<NoteSummary>> {
         let Ok(dir) = std::fs::read_dir(notes_dir()) else {
             return Ok(Vec::new());
         };
-        let mut out: Vec<NoteSummary> = dir
-            .filter_map(|e| e.ok())
-            .filter_map(|e| {
-                let path = e.path();
-                if path.extension()? != "json" {
-                    return None;
-                }
-                let id = path.file_stem()?.to_str()?.to_string();
-                note_path(&id).ok()?;
-                Some(summarize(&id, &read_note(&path).ok()?))
-            })
-            .collect();
+        let mut guard = LIST_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        let old = guard.take().unwrap_or_default();
+        let mut cache = HashMap::with_capacity(old.len());
+        for entry in dir.filter_map(|e| e.ok()) {
+            let path = entry.path();
+            if path.extension().is_none_or(|ext| ext != "json") {
+                continue;
+            }
+            let Some(id) = path.file_stem().and_then(|s| s.to_str()).map(str::to_string) else {
+                continue;
+            };
+            if note_path(&id).is_err() {
+                continue;
+            }
+            let Ok(meta) = entry.metadata() else { continue };
+            let (modified, len) = (meta.modified().unwrap_or(SystemTime::UNIX_EPOCH), meta.len());
+            let summary = match old.get(&id) {
+                Some((m, l, summary)) if *m == modified && *l == len => summary.clone(),
+                _ => match read_note(&path) {
+                    Ok(note) => summarize(&id, &note),
+                    Err(_) => continue,
+                },
+            };
+            cache.insert(id, (modified, len, summary));
+        }
+        let mut out: Vec<NoteSummary> = cache.values().map(|(_, _, s)| s.clone()).collect();
+        *guard = Some(cache);
         out.sort_by(|a, b| b.created_at.cmp(&a.created_at));
         Ok(out)
     })
@@ -157,9 +184,11 @@ pub fn note_read(id: String) -> Result<Value> {
 }
 
 /// Writes the note to a `.tmp` and renames it, so an interruption does not
-/// leave the note half written.
-fn write_note(path: &Path, note: &Value) -> Result<()> {
-    std::fs::create_dir_all(notes_dir())?;
+/// leave the note half written. The saved chats are written here too.
+pub(crate) fn write_note(path: &Path, note: &Value) -> Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
     let tmp = path.with_extension("json.tmp");
     let json = serde_json::to_string_pretty(note).map_err(|e| Error::Notes(e.to_string()))?;
     std::fs::write(&tmp, json)?;
@@ -273,7 +302,7 @@ fn iso_secs(iso: &str) -> Option<i64> {
 
 /// "29 oct 2026 · 10:32–11:07 · 35 min". The start time comes from the `id`
 /// (local date) and the end is computed by adding the duration, with no time zones.
-fn span_line(note: &Value) -> String {
+pub(crate) fn span_line(note: &Value) -> String {
     let id = str_field(note, "id");
     let part = |range: std::ops::Range<usize>| id.get(range).and_then(|s| s.parse::<i64>().ok());
     let (Some(year), Some(month), Some(day), Some(hour), Some(minute)) =
@@ -299,7 +328,7 @@ fn span_line(note: &Value) -> String {
 
 /// Who is speaking: nothing without detected people; otherwise their name, "Yo" (0,
 /// your microphone in a call) or "Persona n".
-fn speaker_label(note: &Value, sentence: &Value) -> String {
+pub(crate) fn speaker_label(note: &Value, sentence: &Value) -> String {
     match sentence.get("speaker").and_then(Value::as_i64) {
         None => String::new(),
         Some(n) => note
@@ -362,7 +391,7 @@ fn marks_text(note: &Value, notes: bool, bookmarks: bool) -> String {
 
 /// Whether the summary also uses the user's notes: only if they turned it on
 /// for this note (`summary_with_notes`), since notes may be private.
-fn summary_with_notes(note: &Value) -> bool {
+pub(crate) fn summary_with_notes(note: &Value) -> bool {
     note.get("summary_with_notes").and_then(Value::as_bool).unwrap_or(false)
 }
 
@@ -389,7 +418,7 @@ fn summary_input(note: &Value) -> String {
 }
 
 /// The user's notes in time order, each on one line, without the empty ones.
-fn user_notes(note: &Value) -> Vec<(f64, String)> {
+pub(crate) fn user_notes(note: &Value) -> Vec<(f64, String)> {
     let mut notes: Vec<(f64, String)> = note
         .get("my_notes")
         .and_then(Value::as_array)
@@ -407,7 +436,7 @@ fn user_notes(note: &Value) -> Vec<(f64, String)> {
 }
 
 /// "[01:52]".
-fn clock(t: f64) -> String {
+pub(crate) fn clock(t: f64) -> String {
     let secs = t as u64;
     format!("[{:02}:{:02}]", secs / 60, secs % 60)
 }
@@ -512,7 +541,7 @@ fn gap_line(secs: u64) -> String {
 /// original goes below in parentheses (if there is a translation). The unsaved
 /// stretches (`gaps`) split the paragraph they fall in, like `transcriptParts`
 /// in `src/notes.js`.
-fn transcript_text(note: &Value, with_original: bool) -> String {
+pub(crate) fn transcript_text(note: &Value, with_original: bool) -> String {
     let mut out = String::new();
     let sentences = note.get("sentences").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
     let mut gaps: Vec<(usize, u64)> = Vec::new();
@@ -548,7 +577,7 @@ fn transcript_text(note: &Value, with_original: bool) -> String {
 }
 
 /// An exported paragraph, with its time, who is speaking and, if asked, the original.
-fn paragraph_text(note: &Value, block: &[&Value], with_original: bool) -> String {
+pub(crate) fn paragraph_text(note: &Value, block: &[&Value], with_original: bool) -> String {
     let first = block[0];
     let t = first.get("t").and_then(Value::as_f64).unwrap_or(0.0).max(0.0) as u64;
     let who = speaker_label(note, first);
@@ -571,7 +600,7 @@ const PARAGRAPH_CHARS: usize = 700;
 /// Joins consecutive sentences of the same person into paragraphs, like the
 /// note view (`paragraphs` in `src/notes.js`): another paragraph when
 /// the speaker changes, after a long pause or if it gets very long.
-fn paragraphs(sentences: &[Value]) -> Vec<Vec<&Value>> {
+pub(crate) fn paragraphs(sentences: &[Value]) -> Vec<Vec<&Value>> {
     let mut out: Vec<Vec<&Value>> = Vec::new();
     let mut chars = 0;
     let t = |s: &Value| s.get("t").and_then(Value::as_f64).unwrap_or(0.0);
@@ -854,7 +883,7 @@ fn summary_language(note: &Value) -> &'static str {
 }
 
 /// The summary language's entry, as `summary_language` chooses it.
-fn summary_lang_info(note: &Value) -> Option<&'static crate::config::LangInfo> {
+pub(crate) fn summary_lang_info(note: &Value) -> Option<&'static crate::config::LangInfo> {
     ["/summary_lang", "/sentences/0/target_lang"]
         .iter()
         .filter_map(|p| note.pointer(p).and_then(Value::as_str))
@@ -864,7 +893,7 @@ fn summary_lang_info(note: &Value) -> Option<&'static crate::config::LangInfo> {
 
 /// Above this, a transcript goes to a service by parts: their contexts are
 /// large (an hour is ~60K characters), but not all of them equally.
-const CLOUD_MAX_CHARS: usize = 300_000;
+pub(crate) const CLOUD_MAX_CHARS: usize = 300_000;
 
 /// Summarizes the transcript with the user's service; if it is huge, in
 /// chunks and then the whole, like `summarize_text`.
@@ -948,7 +977,7 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
 }
 
 /// Now in ISO 8601 UTC ("2026-10-29T13:32:05.120Z"), with no dependencies.
-fn now_iso() -> String {
+pub(crate) fn now_iso() -> String {
     let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
     let secs = since.as_secs() as i64;
     let (y, m, d) = civil_from_days(secs.div_euclid(86400));

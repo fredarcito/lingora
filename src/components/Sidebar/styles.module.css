@@ -45,6 +45,11 @@
   animation: global(drawer-in) 0.2s cubic-bezier(0.2, 0, 0, 1);
 }
 
+/* Focused when it opens, so the keyboard is inside: no ring for that. */
+.drawer:focus {
+  outline: none;
+}
+
 .drawer-head {
   display: flex;
   align-items: center;

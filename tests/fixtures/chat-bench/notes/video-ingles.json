@@ -1,0 +1,37 @@
+{
+ "version": 1,
+ "id": "2026-11-12_18-00-00",
+ "title": "Notas del 12 nov, 18:00",
+ "created_at": "2026-11-12T18:00:00.000Z",
+ "ended_at": "2026-11-12T18:02:00.000Z",
+ "mode": "notes",
+ "speakers": {
+  "1": "Meredith"
+ },
+ "sentences": [
+  {
+   "t": 3,
+   "speaker": 1,
+   "source": "Hi, I'm Meredith, and today I'll show you how listening can improve your English.",
+   "translation": "Hola, soy Meredith, y hoy te enseño cómo escuchar puede mejorar tu inglés.",
+   "source_lang": "en",
+   "target_lang": "es"
+  },
+  {
+   "t": 20,
+   "speaker": 1,
+   "source": "Avoid boring content like slow news. Pick podcasts you actually enjoy.",
+   "translation": "Evita el contenido aburrido como las noticias lentas. Elige pódcasts que de verdad te gusten.",
+   "source_lang": "en",
+   "target_lang": "es"
+  },
+  {
+   "t": 45,
+   "speaker": 1,
+   "source": "Subscribe to the channel for more tips every week.",
+   "translation": "Suscríbete al canal para más consejos cada semana.",
+   "source_lang": "en",
+   "target_lang": "es"
+  }
+ ]
+}

@@ -1,5 +1,6 @@
 mod audio;
 mod captions_window;
+mod chat;
 mod config;
 mod doctor;
 mod echo_cancel;
@@ -615,6 +616,8 @@ pub fn run() {
             // No Dock icon: the app accompanies the video call.
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            // The chat's index of all the notes, so the first question doesn't build it.
+            std::thread::spawn(chat::all::warm);
             Ok(())
         })
         // Reloading or closing the main window must stop paid sessions.
@@ -700,6 +703,13 @@ pub fn run() {
             notes::note_export,
             notes::note_export_image,
             notes::note_summarize,
+            chat::commands::note_chat,
+            chat::commands::chat_stop,
+            chat::commands::notes_chat,
+            chat::store::chats_list,
+            chat::store::chat_read,
+            chat::store::chat_save,
+            chat::store::chat_delete,
             summary_cloud::summary_key_status,
             summary_cloud::summary_key_set,
             summary_cloud::summary_models,
