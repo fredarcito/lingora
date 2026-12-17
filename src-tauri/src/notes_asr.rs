@@ -22,14 +22,15 @@ pub struct Word {
 }
 
 struct Worker {
+    _lease: Option<tokio::sync::RwLockReadGuard<'static, ()>>,
     process: Child,
     input: ChildStdin,
     output: ChildStdout,
 }
 
 impl Worker {
-    async fn open(root: &Path) -> Result<Self> {
-        let python = root.join("venv/bin/python");
+    async fn open(root: &Path, environment: &str) -> Result<Self> {
+        let python = root.join(environment).join("bin/python");
         let model = root.join("model");
         if !python.is_file() || !model.join("model.safetensors").is_file() {
             return Err("missing");
@@ -53,7 +54,12 @@ impl Worker {
             .map_err(|_| "startup")?;
         let input = process.stdin.take().ok_or("startup")?;
         let output = process.stdout.take().ok_or("startup")?;
-        let mut worker = Self { process, input, output };
+        let mut worker = Self {
+            _lease: None,
+            process,
+            input,
+            output,
+        };
         if worker.read().await? != br#""ready""# {
             return Err("startup");
         }
@@ -100,11 +106,15 @@ impl Engine {
             }
         }
         *slot = None;
-        *slot = Some(
-            timeout(Duration::from_secs(45), Worker::open(root))
-                .await
-                .map_err(|_| "startup")??,
-        );
+        let lease = crate::notes_install::ACCESS.try_read().map_err(|_| "busy")?;
+        if !crate::notes_install::installed(root) {
+            return Err("missing");
+        }
+        let mut worker = timeout(Duration::from_secs(45), Worker::open(root, "venv"))
+            .await
+            .map_err(|_| "startup")??;
+        worker._lease = Some(lease);
+        *slot = Some(worker);
         Ok(())
     }
 
@@ -134,6 +144,16 @@ impl Engine {
     }
 }
 
+/// The installer holds the exclusive lease while checking the actual offline worker.
+pub(crate) async fn probe(root: &Path, environment: &str) -> bool {
+    let Ok(Ok(worker)) = timeout(Duration::from_secs(60), Worker::open(root, environment)).await else {
+        return false;
+    };
+    drop(worker.input);
+    let mut process = worker.process;
+    matches!(timeout(Duration::from_secs(8), process.wait()).await, Ok(Ok(status)) if status.success())
+}
+
 #[tauri::command]
 pub async fn notes_asr_start(
     window: tauri::Window,
@@ -144,7 +164,7 @@ pub async fn notes_asr_start(
         return Err("unsupported");
     }
     state.listener.release().await;
-    let root = crate::config::models_dir().with_file_name("notes-asr");
+    let root = crate::notes_install::root();
     engine.prepare(&root).await
 }
 
@@ -190,7 +210,9 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires installed offline MLX runtime and a test WAV"]
     async fn real_notes_worker() {
-        let root = crate::config::models_dir().with_file_name("notes-asr");
+        let root = std::env::var_os("LINGORA_ASR_TEST_DIR")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(crate::notes_install::root);
         let mut wav = hound::WavReader::open(std::env::var("LINGORA_TEST_WAV").unwrap()).unwrap();
         assert_eq!(wav.spec().sample_rate, 16000);
         let audio: Vec<u8> = wav
@@ -201,6 +223,7 @@ mod tests {
         let (a, b) = tokio::join!(engine.prepare(&root), engine.prepare(&root));
         a.unwrap();
         b.unwrap();
+        assert!(crate::notes_install::exclusive().is_err());
         let pid = engine.0.lock().await.as_ref().unwrap().process.id();
         let silence = vec![0; 64000];
         let (a, b) = tokio::join!(engine.recognize(&audio), engine.recognize(&silence));
@@ -211,6 +234,7 @@ mod tests {
         assert_eq!(pid, engine.0.lock().await.as_ref().unwrap().process.id());
         engine.release().await;
         assert!(engine.0.lock().await.is_none());
+        assert!(crate::notes_install::exclusive().is_ok());
         assert!(engine.recognize(&audio).await.is_err());
     }
 }

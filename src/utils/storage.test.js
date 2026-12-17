@@ -13,6 +13,13 @@ describe("storage", () => {
     expect(formatSize(1200, "es")).toBe("1 MB");
   });
 
+  it("distinguishes the optional notes worker from old files and interrupted downloads", () => {
+    const notes = item({ id: "notes_asr", required: false });
+    expect(itemNameKey(notes)).toBe("storage.item.notes_asr");
+    expect(warningKey(notes)).toBe("storage.warn.notes_asr");
+    expect(warningKey({ ...notes, partial: true })).toBe("storage.warn.partial");
+  });
+
   it("adds up the total", () => {
     expect(totalBytes([item({ bytes: 2 }), item({ bytes: 3 })])).toBe(5);
     expect(totalBytes([])).toBe(0);

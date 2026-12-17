@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, errorMessage } from "@utils/api";
+import { useNotesInstall, installError } from "@hooks/useNotesInstall";
 import { formatSize, itemNameKey, itemNameVars, totalBytes, warningKey } from "@utils/storage";
 import { useLang, useT } from "@i18n";
 import { Badge, Button, ConfirmDialog, Spinner, cx } from "@components/shared";
@@ -15,6 +16,7 @@ import styles from "./styles.module.css";
  */
 export default function Storage({ recording, onRemoved }) {
   const t = useT();
+  const install = useNotesInstall();
   const { lang } = useLang();
   const [items, setItems] = useState(/** @type {import("@utils/api").OnDisk[] | null} */ (null));
   const [asking, setAsking] = useState(/** @type {import("@utils/api").OnDisk | null} */ (null));
@@ -26,7 +28,7 @@ export default function Storage({ recording, onRemoved }) {
       .storageStatus()
       .then(setItems)
       .catch((e) => setError(errorMessage(e)));
-  }, []);
+  }, [install.revision]);
 
   /** @param {import("@utils/api").OnDisk} item */
   const remove = async (item) => {
@@ -37,7 +39,7 @@ export default function Storage({ recording, onRemoved }) {
       setItems(await api.removeDownload(item.id));
       onRemoved();
     } catch (e) {
-      setError(errorMessage(e));
+      setError(item.id === "notes_asr" && errorMessage(e) === "notes_asr.busy" ? installError(e) : errorMessage(e));
     } finally {
       setRemoving("");
     }
@@ -71,7 +73,7 @@ export default function Storage({ recording, onRemoved }) {
           </span>
           <Button
             variant={item.obsolete ? "default" : "danger"}
-            disabled={recording || !!removing}
+            disabled={recording || !!removing || (item.id === "notes_asr" && install.busy)}
             onClick={() => setAsking(item)}
           >
             {removing === item.id ? (

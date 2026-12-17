@@ -21,6 +21,6 @@ if [[ ! -x "$root/venv/bin/python" ]]; then
   uv venv --managed-python --python 3.12.16 "$root/venv"
 fi
 if ! "$root/venv/bin/python" -I -B -c 'from mlx_audio.stt.models.cohere_asr_v2 import Model; import importlib.metadata as md; assert md.version("mlx-audio")=="0.6.12"' 2>/dev/null; then
-  uv pip install --python "$root/venv/bin/python" -r "$assets/requirements.txt"
+  uv pip install --no-deps --only-binary :all: --require-hashes --python "$root/venv/bin/python" -r "$assets/requirements.txt"
 fi
 HF_HUB_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1 "$root/venv/bin/python" -I -B -c 'import mlx.core as mx; from mlx_audio.stt.utils import load_model; print("Notes runtime ready:", mx.default_device())'

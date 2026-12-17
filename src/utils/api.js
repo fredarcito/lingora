@@ -456,7 +456,7 @@ export const api = {
   removeDownload: (id) => invoke("remove_download", { id }),
   /**
    * Downloads a model; resumes where it left off if interrupted.
-   * @param {string} id @param {(p: { downloaded: number, total: number }) => void} onProgress
+   * @param {string} id @param {(p: { downloaded: number, total: number, stage?: string }) => void} onProgress
    * @returns {Promise<void>}
    */
   downloadModel: (id, onProgress) => {

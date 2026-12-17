@@ -90,6 +90,7 @@ Models live in `~/Library/Application Support/lingora/models/` (macOS) or
 | SenseVoice Small int8 | Listening, Chinese/Cantonese/Japanese/Korean | ~165 MB |
 | Supertonic 3 int8 | Voice in 18 languages (the rest use a macOS system voice; none yet on Windows) | ~145 MB |
 | Piper voices | Light voice; one download per voice (Supertonic's languages plus 9 more) | ~63 MB each |
+| Cohere Transcribe 2B (MLX 8-bit) | [Offline note transcription](docs/notes-asr.md) on Apple Silicon, optional during setup | ~2.8 GB with runtime |
 | 3D-Speaker ERes2Net | Telling speakers apart (notes and several voices) | ~40 MB |
 | Pocket TTS int8 | Your voice (English) | ~98 MB, optional |
 | Qwen3.5-4B Q4_K_M (llama.cpp) | Local note summaries; downloaded the first time a summary is asked for | ~2.7 GB, optional |

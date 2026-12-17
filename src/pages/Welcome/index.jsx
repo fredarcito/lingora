@@ -1,5 +1,6 @@
 import { Component, useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "@utils/api";
+import { installNotes, installError, installLabel } from "@hooks/useNotesInstall";
 import { WaveIcon } from "@components/shared/icons";
 import { t, useLang, useT } from "@i18n";
 import styles from "./styles.module.css";
@@ -70,12 +71,16 @@ export default function Welcome({ onDone }) {
   const [etaSecs, setEtaSecs] = useState(0);
   const eta = remaining(etaSecs);
   const speed = useRef({ at: 0, bytes: 0, rate: 0 });
-  const [steps, setSteps] = useState(ALL_STEPS);
+  const [available, setSteps] = useState(ALL_STEPS);
+  const [includeNotes, setIncludeNotes] = useState(true);
+  const [stage, setStage] = useState("");
+  const steps = available.filter((s) => s.id !== "notes_asr" || includeNotes || models[s.id]?.installed);
 
   useEffect(() => {
     Promise.all([api.setupStatus(), api.lightDevice().catch(() => false)])
       .then(([status, light]) => {
-        const wanted = stepsFor(light);
+        const wanted = [...stepsFor(light)];
+        if (status.some((m) => m.id === "notes_asr")) wanted.push({ id: "notes_asr" });
         const next = {};
         for (const m of status) next[m.id] = { installed: m.installed, partial: m.partial, total: m.approx_bytes, downloaded: m.installed ? m.approx_bytes : 0 };
         setSteps(wanted);
@@ -91,6 +96,8 @@ export default function Welcome({ onDone }) {
   const left = pending.reduce((n, s) => n + models[s.id].total, 0);
   const resuming = pending.some((s) => models[s.id].partial);
   const ready = models.listener?.installed && models.translator?.installed;
+  const withoutVoice = ready && pending.some((s) => s.id === "voice_model");
+  const complete = phase === "done" || (ready && !pending.length && phase !== "downloading");
 
   /** @param {string} id @param {object} patch */
   const patch = (id, patch) => setModels((prev) => ({ ...prev, [id]: { ...prev[id], ...patch } }));
@@ -106,7 +113,10 @@ export default function Welcome({ onDone }) {
       if (local[step.id].installed) continue;
       setActive(step.id);
       try {
-        await api.downloadModel(step.id, ({ downloaded, total }) => {
+        setStage("");
+        const downloadStep = step.id === "notes_asr" ? installNotes : (cb) => api.downloadModel(step.id, cb);
+        await downloadStep(({ downloaded, total, stage }) => {
+          setStage(stage);
           Object.assign(local[step.id], { downloaded, total: total || local[step.id].total });
           patch(step.id, { downloaded: local[step.id].downloaded, total: local[step.id].total });
           // Velocidad suavizada para que el tiempo restante no salte.
@@ -122,7 +132,7 @@ export default function Welcome({ onDone }) {
         local[step.id].installed = true;
         patch(step.id, { installed: true, partial: false });
       } catch (e) {
-        setError(errorMessage(e));
+        setError(step.id === "notes_asr" ? installError(e) : errorMessage(e));
         setPhase("error");
         setActive("");
         return;
@@ -141,7 +151,8 @@ export default function Welcome({ onDone }) {
     onDone();
   };
 
-  const percent = total ? Math.min(100, (downloaded / total) * 100) : 0;
+  const percent = total ? Math.min(phase === "downloading" ? 99 : 100, (downloaded / total) * 100) : 0;
+  const preparing = active === "notes_asr" && (stage === "runtime" || stage === "verify");
   // Las barras solo aparecen con progreso real: antes de empezar parecerían una descarga parada.
   const started = phase !== "idle";
 
@@ -179,15 +190,15 @@ export default function Welcome({ onDone }) {
         </section>
 
         <section className={styles.welcomePanel} aria-labelledby="welcome-setup-title">
-          <h2 id="welcome-setup-title">{phase === "done" ? t("welcome.allReady") : t("welcome.beforeStart")}</h2>
+          <h2 id="welcome-setup-title">{complete ? t("welcome.allReady") : t("welcome.beforeStart")}</h2>
           <p className={styles.welcomeLead}>
-            {phase === "done"
+            {complete
               ? t("welcome.leadDone")
               : t("welcome.leadDownload", { size: size(left || total, lang) })}
           </p>
 
           <ul className={styles.welcomeModels}>
-            {steps.map((step) => {
+            {available.map((step) => {
               const m = models[step.id];
               const p = m ? (m.installed ? 100 : m.total ? (m.downloaded / m.total) * 100 : 0) : 0;
               const state = !m
@@ -195,19 +206,28 @@ export default function Welcome({ onDone }) {
                 : m.installed
                   ? t("welcome.ready")
                   : active === step.id
-                    ? t("welcome.progressOf", { done: mb(m.downloaded, lang), total: mb(m.total, lang) })
+                    ? preparing
+                      ? installLabel(stage, 0)
+                      : t("welcome.progressOf", { done: mb(m.downloaded, lang), total: mb(m.total, lang) })
                     : m.partial
                       ? t("welcome.partial", { size: size(m.total, lang) })
                       : size(m.total, lang);
               return (
                 <li key={step.id} className={m?.installed ? styles.isDone : active === step.id ? "is-active" : ""}>
                   <div className={styles.welcomeModelRow}>
-                    <span className={styles.welcomeModelName}>{t(`welcome.step.${step.id}`)}</span>
+                    {step.id === "notes_asr" && !m?.installed ? (
+                      <label className={styles.notesChoice}>
+                        <input type="checkbox" checked={includeNotes} disabled={phase === "downloading"}
+                          onChange={(e) => { setIncludeNotes(e.target.checked); setError(""); setPhase("idle"); }} />
+                        {" "}{t("welcome.step.notes_asr")}
+                      </label>
+                    ) : <span className={styles.welcomeModelName}>{t(`welcome.step.${step.id}`)}</span>}
                     <span className={styles.welcomeModelState}>
                       {m?.installed && <CheckIcon />}
                       {state}
                     </span>
                   </div>
+                  {step.id === "notes_asr" && !includeNotes && <small className={styles.notesHint}>{t("welcome.later")}</small>}
                   {started && (m?.installed || active === step.id || m?.downloaded > 0) && (
                     <div
                       className={styles.welcomeBar}
@@ -228,7 +248,7 @@ export default function Welcome({ onDone }) {
           <div className={styles.welcomeLive} aria-live="polite">
             {phase === "downloading" && (
               <p className={styles.welcomeStatus}>
-                {t("welcome.status", { percent: Math.round(percent), eta: eta ? ` · ${eta}` : "" })}
+                {t("welcome.status", { percent: Math.round(percent), eta: eta && !preparing ? ` · ${eta}` : "" })}
               </p>
             )}
             {phase === "error" && (
@@ -239,7 +259,7 @@ export default function Welcome({ onDone }) {
           </div>
 
           <div className={styles.welcomeActions}>
-            {phase === "done" ? (
+            {complete ? (
               <button className={styles.welcomePrimary} onClick={finish}>
                 {t("welcome.start")}
               </button>
@@ -260,22 +280,22 @@ export default function Welcome({ onDone }) {
                 </button>
                 {/* Plan B: entrar sin esperar. Lo que falte se descarga desde el diagnóstico. */}
                 <button className={styles.welcomeSecondary} onClick={finish}>
-                  {ready ? t("welcome.startNoVoice") : t("welcome.skip")}
+                  {withoutVoice ? t("welcome.startNoVoice") : ready ? t("welcome.continueSetup") : t("welcome.skip")}
                 </button>
               </>
             )}
           </div>
 
-          {phase !== "done" && (
+          {!complete && (
             <dl className={styles.welcomeExplain}>
               <div>
                 <dt>{phase === "error" ? t("welcome.retry") : resuming ? t("welcome.continue") : t("welcome.download")}</dt>
                 <dd>{t("welcome.explainDownload")}</dd>
               </div>
               <div>
-                <dt>{ready ? t("welcome.startNoVoice") : t("welcome.skip")}</dt>
+                <dt>{withoutVoice ? t("welcome.startNoVoice") : ready ? t("welcome.continueSetup") : t("welcome.skip")}</dt>
                 <dd>
-                  {ready ? t("welcome.explainNoVoice") : t("welcome.explainSkip")}
+                  {withoutVoice ? t("welcome.explainNoVoice") : ready ? t("welcome.later") : t("welcome.explainSkip")}
                 </dd>
               </div>
             </dl>

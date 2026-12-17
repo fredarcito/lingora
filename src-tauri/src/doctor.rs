@@ -179,6 +179,15 @@ async fn dependency_checks(settings: &Settings) -> Vec<Check> {
         Check::ok(TRANSLATOR_CHECK, "Traducir", "Descargado.")
     });
 
+    if crate::notes_asr::ENABLED {
+        let id = crate::notes_install::ID;
+        out.push(if crate::models::Model::NotesAsr.is_installed(settings) {
+            Check::ok(id, "Transcripción de notas", "Instalada.")
+        } else {
+            Check::problem(id, Status::Warning, "Transcripción de notas", "Falta la instalación local.", Some("Descargar"))
+        });
+    }
+
     out.push(if crate::speakers::Speakers::is_installed(&settings.speaker_model) {
         Check::ok(SPEAKERS_CHECK, "Distinguir personas", "Descargado.")
     } else {

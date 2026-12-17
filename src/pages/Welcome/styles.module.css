@@ -135,6 +135,25 @@
   font-weight: 600;
 }
 
+.notes-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.notes-choice input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.notes-hint {
+  color: var(--text-2);
+  display: block;
+  margin-top: 5px;
+}
+
 .welcome-model-state {
   display: inline-flex;
   align-items: center;

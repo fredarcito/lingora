@@ -4,6 +4,7 @@ import { ensureSpeakers, loadSpeakers } from "@utils/notePrefs.js";
 import { t, useLang, useT } from "@i18n";
 import { LinkButton, Spinner, cx } from "@components/shared";
 import { downloadSummaryModel, useSummaryModel } from "@hooks/useSummaryModel";
+import { installLabel, installNotes, useNotesInstall } from "@hooks/useNotesInstall";
 import { useSummarySource } from "@hooks/useSummarySource";
 import { formatSize } from "@utils/storage";
 import { VOICES_CHANGED, announceVoices } from "@utils/voiceDownloads";
@@ -22,7 +23,7 @@ const GROUPS = [
   { key: "mic", title: "diagnostics.group.mic", ids: ["microphone"] },
   { key: "translate", title: "diagnostics.group.translate", ids: ["listener", "sense_voice", "translator"] },
   { key: "voice", title: "diagnostics.group.voice", ids: ["espeak", "voice_model", "own_voice"] },
-  { key: "notes", title: "diagnostics.group.notes", ids: ["speakers", "summary"] },
+  { key: "notes", title: "diagnostics.group.notes", ids: ["notes_asr", "speakers", "summary"] },
 ];
 
 /**
@@ -39,7 +40,7 @@ const BLACKHOLE_CAPTURE = new Set(["blackhole", "routing", "sample_rate", "captu
  */
 const isOptional = (id, required = []) =>
   !required.includes(id) &&
-  (id === "sense_voice" || id === "summary" || id === "own_voice" || (id === "speakers" && !loadSpeakers()));
+  (id === "notes_asr" || id === "sense_voice" || id === "summary" || id === "own_voice" || (id === "speakers" && !loadSpeakers()));
 
 /**
  * What the user is told when each check fails. The backend's title
@@ -111,6 +112,7 @@ export default function Diagnostics({ notesAsr = false, cloudOnly = false, mode,
   /** @type {[import("@utils/api").Check[], Function]} */
   const [allChecks, setChecks] = useState([]);
   const { lang } = useLang();
+  const install = useNotesInstall();
   const summary = summaryCheck(useSummaryModel(), useSummarySource(), lang);
   const [ownStatus, setOwnStatus] = useState(/** @type {import("@utils/api").OwnVoiceStatus | null} */ (null));
   const readOwnVoice = useCallback(() => api.ownVoiceStatus().then(setOwnStatus).catch(() => {}), []);
@@ -123,8 +125,14 @@ export default function Diagnostics({ notesAsr = false, cloudOnly = false, mode,
   // Your voice is only for Speak, in Translate call.
   const own = mode === "call" && ownStatus ? ownVoiceCheck(ownStatus, lang) : null;
   // In video mode the microphone is not used: it is not a problem and does not need to be shown.
+  const localize = (c) => c.id === "notes_asr" ? {
+    ...c,
+    title: t("diagnostics.notesInstall.title"),
+    detail: install.busy ? installLabel(install.stage, install.percent)
+      : install.error || t(c.status === "ok" ? "diagnostics.notesInstall.ready" : "diagnostics.notesInstall.missing"),
+  } : c;
   const checks = [
-    ...allChecks.filter((c) => !(notesAsr && ["listener", "sense_voice"].includes(c.id)) && !(cloudOnly && ["listener", "translator", "sense_voice", "espeak", "voice_model"].includes(c.id)) && !(mode === "video" && c.id === "microphone") && !(systemAudio && BLACKHOLE_CAPTURE.has(c.id))),
+    ...allChecks.filter((c) => !(notesAsr && ["listener", "sense_voice"].includes(c.id)) && !(cloudOnly && ["listener", "translator", "sense_voice", "espeak", "voice_model"].includes(c.id)) && !(mode === "video" && c.id === "microphone") && !(systemAudio && BLACKHOLE_CAPTURE.has(c.id))).map(localize),
     // Only next to the backend's checks, so the panel doesn't show them alone while those load.
     ...(allChecks.length ? [summary, own].filter(Boolean) : []),
   ];
@@ -159,12 +167,17 @@ export default function Diagnostics({ notesAsr = false, cloudOnly = false, mode,
     return () => window.clearInterval(timer);
   }, [refresh]);
 
+  useEffect(() => {
+    if (install.revision) refresh(true);
+  }, [install.revision, refresh]);
+
   const fix = async (id) => {
     setFixing(id);
     setError(null);
     try {
+      if (id === "notes_asr") await installNotes();
       // The speakers add-on joins the background download instead of starting a second one.
-      if (id === "speakers") await ensureSpeakers().then(() => refresh(true));
+      else if (id === "speakers") await ensureSpeakers().then(() => refresh(true));
       // The summary is not a backend check: its download is shared with the note's.
       else if (id === "summary") await downloadSummaryModel();
       // Neither is your voice: its model downloads like the voices in the lane's menu.
@@ -175,22 +188,25 @@ export default function Diagnostics({ notesAsr = false, cloudOnly = false, mode,
       else merge(await api.fixDiagnostic(id));
       onFixed?.();
     } catch (e) {
-      setError(errorMessage(e));
+      if (id !== "notes_asr") setError(errorMessage(e));
     } finally {
       setFixing(null);
     }
   };
 
   const problems = checks
-    .filter((c) => isProblem(c, required))
+    .filter((c) => isProblem(c, required) || (notesAsr && c.id === "notes_asr" && c.status !== "ok"))
     .sort((a, b) => (a.status === "error" ? 0 : 1) - (b.status === "error" ? 0 : 1));
   const groups = GROUPS.map((g) => ({ ...g, checks: checks.filter((c) => g.ids.includes(c.id)) })).filter(
     (g) => g.checks.length > 0,
   );
 
   /** @param {import("@utils/api").Check} c */
-  const fixButton = (c) =>
-    c.fix &&
+  const fixButton = (c) => c.id === "notes_asr" ? (
+    <button className={cx(styles.primary, styles.small)} onClick={() => fix(c.id)} disabled={fixing !== null || install.busy}>
+      {install.busy ? t("diagnostics.fixing") : t(c.status === "ok" ? "diagnostics.notesInstall.repair" : "diagnostics.notesInstall.install")}
+    </button>
+  ) : c.fix &&
     c.status !== "ok" && (
       <button className={cx(styles.primary, styles.small)} onClick={() => fix(c.id)} disabled={fixing !== null}>
         {fixing === c.id ? (c.fix === "Descargar" ? t("diagnostics.downloading") : t("diagnostics.fixing")) : FIX_LABEL[c.id] ? t(FIX_LABEL[c.id]) : c.fix}
@@ -265,7 +281,7 @@ export default function Diagnostics({ notesAsr = false, cloudOnly = false, mode,
                           </p>
                           <p className={styles.diagWhy}>{c.detail}</p>
                         </div>
-                        {isOptional(c.id) && fixButton(c)}
+                        {isOptional(c.id) && !(notesAsr && c.id === "notes_asr") && fixButton(c)}
                       </li>
                     ))}
                   </ul>

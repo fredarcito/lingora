@@ -1,4 +1,6 @@
 {
+  "item.notes_asr": "Transcripción local de notas y sus componentes",
+  "warn.notes_asr": "Para tomar notas tendrás que volver a descargar la transcripción local. Tus notas guardadas se conservarán.",
   "title": "Espacio en disco",
   "hint": "Lo que Lingora descargó en este equipo. Puedes borrar lo que no uses: se vuelve a descargar desde Diagnóstico.",
   "total": "En total, {size}",

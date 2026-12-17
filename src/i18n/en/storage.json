@@ -1,4 +1,6 @@
 {
+  "item.notes_asr": "Local note transcription and runtime",
+  "warn.notes_asr": "You will need to download local transcription again to take notes. Saved notes will be kept.",
   "title": "Disk space",
   "hint": "What Lingora downloaded on this computer. You can delete what you don't use: it can be downloaded again from Diagnostics.",
   "total": "In total, {size}",

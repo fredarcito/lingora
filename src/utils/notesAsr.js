@@ -15,6 +15,7 @@ export async function prepareListener(lane, lang) {
     await api.notesAsrStart();
     return true;
   } catch (e) {
+    if (e === "busy") throw new Error(t("diagnostics.notesInstall.busy"));
     throw new Error(t(e === "missing" ? "noteTaking.asrMissing" : "noteTaking.asrFailed"));
   }
 }

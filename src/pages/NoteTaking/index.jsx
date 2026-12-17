@@ -17,6 +17,8 @@ import {
   VideoIcon,
   cx,
 } from "@components/shared";
+import { api } from "@utils/api";
+import { useNotesInstall } from "@hooks/useNotesInstall";
 import { MLX_NOTES } from "@utils/notesAsr";
 import LiveStatus from "@components/LiveStatus";
 import MyNotes from "@components/MyNotes";
@@ -92,6 +94,16 @@ export default function NoteTaking({
   const t = useT();
   // It is chosen in Settings; when coming back here, the screen is repainted and reads it.
   const summaryLang = loadNotesLang();
+  const installation = useNotesInstall();
+  const [missing, setMissing] = useState(false);
+  useEffect(() => {
+    if (!MLX_NOTES) return;
+    let active = true;
+    api.setupStatus().then(list => {
+      if (active) setMissing(list.some(m => m.id === "notes_asr" && !m.installed));
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [installation.revision]);
   const [askConsent, setAskConsent] = useState(false);
   const [note, setNote] = useState(/** @type {import("@utils/api").Note | null} */ (null));
   const [elapsed, setElapsed] = useState(0);
@@ -359,7 +371,7 @@ export default function NoteTaking({
                 {" · "}
                 {t("noteTaking.recap.summary")} <strong>{languages.find((l) => l.code === summaryLang)?.name ?? summaryLang}</strong>
               </p>
-              <Button variant="primary" className={styles.takingStart} busy={starting} disabled={starting} onClick={begin}>
+              <Button variant="primary" className={styles.takingStart} busy={starting} disabled={starting || installation.busy || missing} onClick={begin}>
                 {starting ? t("noteTaking.preparing") : <><PlayIcon />{t("noteTaking.start")}</>}
               </Button>
             </div>

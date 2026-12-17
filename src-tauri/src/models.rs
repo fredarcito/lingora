@@ -15,6 +15,7 @@ use tokio::io::AsyncWriteExt;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Model {
     Listener,
+    NotesAsr,
     SenseVoice,
     Translator,
     Voice,
@@ -31,13 +32,18 @@ impl Model {
     /// The models Welcome and Diagnostics know about.
     pub const ALL: [Model; 6] = [Model::Listener, Model::Translator, Model::Voice, Model::SenseVoice, Model::Speakers, Model::Summary];
 
+    pub fn setup() -> impl Iterator<Item = Model> {
+        Model::ALL.into_iter().chain(crate::notes_asr::ENABLED.then_some(Model::NotesAsr))
+    }
+
     /// Everything that can be downloaded: `ALL`, the light voices and your voice.
     pub fn every() -> impl Iterator<Item = Model> {
-        Model::ALL.into_iter().chain(crate::piper::models().iter().map(Model::Piper)).chain([Model::OwnVoice])
+        Model::setup().chain(crate::piper::models().iter().map(Model::Piper)).chain([Model::OwnVoice])
     }
 
     pub fn id(self) -> &'static str {
         match self {
+            Model::NotesAsr => crate::notes_install::ID,
             Model::Listener => crate::doctor::LISTENER_CHECK,
             Model::SenseVoice => crate::doctor::SENSE_VOICE_CHECK,
             Model::Translator => crate::doctor::TRANSLATOR_CHECK,
@@ -62,6 +68,7 @@ impl Model {
     /// Approximate size of the download, to show it before starting.
     pub fn approx_bytes(self) -> u64 {
         match self {
+            Model::NotesAsr => crate::notes_install::BYTES,
             Model::Listener => 487_000_000,
             Model::SenseVoice => 165_000_000,
             Model::Translator => 1_312_000_000,
@@ -76,6 +83,7 @@ impl Model {
     /// Folder (or file, for translation, people and the summary) where it ends up installed.
     fn dest(self, settings: &Settings) -> PathBuf {
         match self {
+            Model::NotesAsr => crate::notes_install::root(),
             Model::Listener => settings.listener_model_dir.clone(),
             Model::SenseVoice => settings.sense_voice_model_dir.clone(),
             Model::Translator => settings.translator_model.clone(),
@@ -90,6 +98,7 @@ impl Model {
     pub fn is_installed(self, settings: &Settings) -> bool {
         let dest = self.dest(settings);
         match self {
+            Model::NotesAsr => crate::notes_install::installed(&dest),
             Model::Listener => Engine::Parakeet.is_installed(&dest),
             Model::SenseVoice => Engine::SenseVoice.is_installed(&dest),
             Model::Translator => crate::translator::LocalTranslator::is_installed(&dest),
@@ -103,11 +112,15 @@ impl Model {
 
     /// There is a half-finished download that can be resumed.
     pub fn is_partial(self, settings: &Settings) -> bool {
+        if self == Model::NotesAsr {
+            return self.dest(settings).is_dir() && !self.is_installed(settings);
+        }
         partial(&self.download_path(settings)).exists()
     }
 
     fn url(self) -> String {
         match self {
+            Model::NotesAsr => unreachable!("multi-file download"),
             Model::Listener => asr_url(Engine::Parakeet.model_name()),
             Model::SenseVoice => asr_url(Engine::SenseVoice.model_name()),
             Model::Translator => crate::translator::MODEL_URL.to_string(),
@@ -147,7 +160,7 @@ impl Model {
             Model::Voice => crate::tts::MODEL_NAME,
             Model::Piper(m) => &m.folder,
             Model::OwnVoice => crate::own_voice::MODEL_NAME,
-            Model::Translator | Model::Speakers | Model::Summary => "",
+            Model::NotesAsr | Model::Translator | Model::Speakers | Model::Summary => "",
         }
     }
 
@@ -174,6 +187,9 @@ fn partial(path: &Path) -> PathBuf {
 
 /// Downloads and installs the model. `progress` receives (bytes downloaded, total).
 pub async fn download(model: Model, settings: &Settings, progress: &(dyn Fn(u64, u64) + Send + Sync)) -> Result<()> {
+    if model == Model::NotesAsr {
+        return crate::notes_install::install(&model.dest(settings), &|done, total, _| progress(done, total)).await;
+    }
     let failed = |what: &str| Error::Download(format!("No se pudo {what}. Revisa la conexión y vuelve a intentarlo: seguirá donde lo dejó."));
     let target = model.download_path(settings);
     tracing::info!("descargando {:?} en {}", model, target.display());
@@ -203,7 +219,7 @@ pub async fn download(model: Model, settings: &Settings, progress: &(dyn Fn(u64,
 }
 
 /// Downloads `url` into `dest`, continuing from `dest.part` if it exists.
-async fn fetch(url: &str, dest: &Path, progress: &(dyn Fn(u64, u64) + Send + Sync)) -> Result<()> {
+pub(crate) async fn fetch(url: &str, dest: &Path, progress: &(dyn Fn(u64, u64) + Send + Sync)) -> Result<()> {
     if let Some(parent) = dest.parent() {
         tokio::fs::create_dir_all(parent).await?;
     }
@@ -328,6 +344,7 @@ impl Model {
     /// archive and a download left halfway.
     fn paths(self, settings: &Settings) -> Vec<PathBuf> {
         let dest = self.dest(settings);
+        if self == Model::NotesAsr { return vec![dest]; }
         let download = self.download_path(settings);
         let mut out = vec![partial(&download), dest];
         if !self.single_file() {
@@ -372,7 +389,14 @@ pub fn remove(id: &str, settings: &Settings) -> Result<()> {
 }
 
 fn remove_in(dir: &Path, id: &str, settings: &Settings) -> Result<()> {
+    // The notes runtime predates the model manager. Own only its dedicated
+    // directory next to models/, never the adjacent user notes or settings.
+    let _lease;
     let paths = match Model::from_id(id) {
+        Some(Model::NotesAsr) => {
+            _lease = crate::notes_install::exclusive()?;
+            vec![dir.with_file_name("notes-asr")]
+        }
         Some(m) => m.paths(settings),
         None => leftovers(dir, settings)
             .into_iter()
@@ -437,6 +461,27 @@ fn size(path: &Path) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[test]
+    fn removing_notes_runtime_respects_active_sessions_and_keeps_notes() {
+        let root = std::env::temp_dir().join(format!("lingora-remove-notes-{}", std::process::id()));
+        let runtime = root.join("notes-asr");
+        let dir = root.join("models");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(&runtime).unwrap();
+        std::fs::write(runtime.join("download.part"), b"fragment").unwrap();
+        std::fs::write(root.join("note.json"), b"saved").unwrap();
+        let settings = Settings::from_env_fallback();
+        let active = crate::notes_install::ACCESS.try_read().unwrap();
+        assert!(remove_in(&dir, "notes_asr", &settings).is_err());
+        assert!(runtime.exists());
+        drop(active);
+        remove_in(&dir, "notes_asr", &settings).unwrap();
+        assert!(!runtime.exists());
+        assert_eq!(std::fs::read(root.join("note.json")).unwrap(), b"saved");
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     /// Cuts a download halfway and checks that the next one continues from there.
     #[tokio::test]

@@ -12,6 +12,7 @@ mod log_file;
 mod models;
 mod notes;
 mod notes_asr;
+mod notes_install;
 mod perf;
 #[cfg(target_os = "macos")]
 mod objc;
@@ -388,14 +389,23 @@ async fn fix_diagnostic(state: tauri::State<'_, AppState>, id: String) -> error:
 /// What is downloaded on disk (Settings → Disk space): the models
 /// and what earlier versions left behind.
 #[tauri::command]
-fn storage_status(state: tauri::State<'_, AppState>) -> Vec<models::OnDisk> {
-    models::on_disk(state.pipeline.settings())
+async fn storage_status(state: tauri::State<'_, AppState>) -> error::Result<Vec<models::OnDisk>> {
+    // The private Python environment contains thousands of small files.
+    let settings = state.pipeline.settings().clone();
+    tokio::task::spawn_blocking(move || models::on_disk(&settings)).await.map_err(|e| error::Error::Download(e.to_string()))
 }
 
 /// Deletes something downloaded and returns the updated list. It first drops the
 /// models from memory, like `release_models`: the UI does not allow deleting while translating.
 #[tauri::command]
 async fn remove_download(state: tauri::State<'_, AppState>, id: String) -> error::Result<Vec<models::OnDisk>> {
+    if id == notes_install::ID {
+        let settings = state.pipeline.settings().clone();
+        return tokio::task::spawn_blocking(move || {
+            models::remove(&id, &settings)?;
+            Ok(models::on_disk(&settings))
+        }).await.map_err(|e| error::Error::Download(e.to_string()))?;
+    }
     state.listener.release().await;
     state.pipeline.release_voices().await;
     state.speakers.release().await;
@@ -419,8 +429,7 @@ struct ModelStatus {
 #[tauri::command]
 fn setup_status(state: tauri::State<'_, AppState>) -> Vec<ModelStatus> {
     let settings = state.pipeline.settings();
-    models::Model::ALL
-        .into_iter()
+    models::Model::setup()
         .map(|m| ModelStatus {
             id: m.id(),
             required: m.required(),
@@ -435,6 +444,7 @@ fn setup_status(state: tauri::State<'_, AppState>) -> Vec<ModelStatus> {
 struct DownloadProgress {
     downloaded: u64,
     total: u64,
+    stage: &'static str,
 }
 
 /// Downloads a model and sends the progress through `on_progress`.
@@ -445,10 +455,13 @@ async fn download_model(
     on_progress: tauri::ipc::Channel<DownloadProgress>,
 ) -> error::Result<()> {
     let model = models::Model::from_id(&id).ok_or_else(|| error::Error::Audio(format!("modelo desconocido: {id}")))?;
-    models::download(model, state.pipeline.settings(), &move |downloaded, total| {
-        let _ = on_progress.send(DownloadProgress { downloaded, total });
-    })
-    .await
+    let report = |downloaded, total, stage| {
+        let _ = on_progress.send(DownloadProgress { downloaded, total, stage });
+    };
+    if model == models::Model::NotesAsr {
+        return notes_install::install(&notes_install::root(), &report).await;
+    }
+    models::download(model, state.pipeline.settings(), &|done, total| report(done, total, "download")).await
 }
 
 /// A language as the UI needs it: whether Parakeet understands it and what voices
