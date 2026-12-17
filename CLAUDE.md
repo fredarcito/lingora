@@ -97,7 +97,7 @@ documentación o su código).
     El usuario puede activar el resumen en la nube (`summary_cloud.rs`),
     recomendado en equipos con menos de 8 GB. Se pide permiso la primera
     vez con cada servicio.
-  - La traducción en vivo con Gemini (`live_cloud.rs`, desarrollo en Mac)
+  - La traducción en vivo con Gemini (`live_cloud.rs`, solo Mac, también en el DMG)
     solo envía a Google el audio del carril que el usuario activa en la
     nube. Antes del primer envío se pide permiso para esa fuente de audio,
     independiente del permiso para resumir. «Tomar notas» sigue siendo local.
@@ -106,7 +106,9 @@ documentación o su código).
     clave entre resumen y traducción. Las variables de respaldo son solo
     para desarrollo. `LINGORA_SUMMARY_KEY` se reserva para el resumen.
     La traducción acepta `LINGORA_LIVE_GEMINI_KEY` o `GEMINI_API_KEY`.
-    Arranca con `pnpm dev:gemini` para habilitarla junto con las llamadas.
+    Está activa por defecto en Mac (desarrollo y DMG); `VITE_LIVE_GEMINI=false`
+    la oculta. En desarrollo toma `GEMINI_API_KEY` del `.env` de la raíz; en
+    el DMG cada persona pone su clave en la tarjeta del carril (llavero).
   - Los servicios se nombran en la interfaz (OpenAI, Claude…); los modelos,
     no (salvo el campo opcional «modelo»).
 - **Sin instalar programas.** Quien usa la app no debe instalar nada aparte
@@ -182,7 +184,7 @@ documentación o su código).
 - `docs/plan-plantillas-resumen.md`: plantillas de resumen (fase 1 hecha;
   las plantillas propias, en su fase 2).
 - `docs/plan-traduccion-nube.md`: traducción en vivo opcional con Gemini
-  por carril (desarrollo en Mac, probada con voz sintética, falta una llamada real).
+  por carril (Mac, también en el DMG; probada con voz sintética, falta una llamada real).
 - `docs/plan-resumen-nube.md`: resumir con la clave de IA del propio usuario
   (opcional; recomendado en equipos con poca RAM). Hecho; falta probar cada servicio.
 - `docs/plan-chat.md`: chat con una nota y con todas (fases 1 y 2). El motor

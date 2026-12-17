@@ -1,7 +1,8 @@
 import { SYSTEM_AUDIO } from "./audio";
 import { VIRTUAL_MIC, apiLang } from "./lanes";
 
-export const LIVE_ENABLED = import.meta.env.DEV && import.meta.env.VITE_LIVE_GEMINI === "true";
+/** Mac only (the backend refuses elsewhere); `VITE_LIVE_GEMINI=false` at build time hides it. */
+export const LIVE_ENABLED = /Mac/i.test(navigator.platform) && import.meta.env.VITE_LIVE_GEMINI !== "false";
 export const LISTEN = "remote_to_local";
 export const SPEAK = "local_to_remote";
 

@@ -9,8 +9,8 @@ language being spoken, tell the speakers apart and save everything in Notes.
 
 Listening, translation, voice, speaker detection and note summaries all run
 locally by default. Users can opt into summaries with their own AI key.
-A private Mac development option also streams selected audio to Gemini
-after separate consent. See [live translation](docs/plan-traduccion-nube.md)
+An optional Mac setting also streams selected audio to Gemini, with the
+user's own key and after separate consent. See [live translation](docs/plan-traduccion-nube.md)
 for setup, costs and test coverage.
 
 ## What it does
@@ -183,8 +183,8 @@ root (it is in `.gitignore`) or in the environment:
 |---|---|
 | `GROQ_API_KEY` | Development only: the old cloud listening and translation in `pipeline.rs`. |
 | `LINGORA_SUMMARY_KEY` | Development only: the AI key for summaries when the Keychain has none for the chosen service. Release builds only read the Keychain. |
-| `VITE_LIVE_GEMINI` | `true` shows the Gemini lane selector in Mac development. Run `pnpm dev:gemini` to enable it and call mode together. |
-| `LINGORA_LIVE_GEMINI_KEY` or `GEMINI_API_KEY` | Development fallback only, after the shared Gemini keychain entry. Never put a key in a Vite variable. |
+| `VITE_LIVE_GEMINI` | The Gemini lane selector is shown by default on Mac, in development and release builds; `false` at build time hides it. |
+| `LINGORA_LIVE_GEMINI_KEY` or `GEMINI_API_KEY` | Development fallback only, after the shared Gemini keychain entry. Debug builds also read `GEMINI_API_KEY` from the checkout's `.env` (or the file in `LINGORA_LIVE_ENV_FILE`, e.g. from a worktree). Never put a key in a Vite variable. |
 | `VITE_CALL_MODE` | `true` unlocks "Translate call". Read when the interface is built. |
 | `LINGORA_LIGHT_VOICE` | `1` or `0` forces the light-voice recommendation on or off, to test it. |
 | `LINGORA_ESPEAK_BIN` | Use another espeak-ng binary instead of the bundled one. |

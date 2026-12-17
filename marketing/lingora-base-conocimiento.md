@@ -286,6 +286,11 @@ europeos y asiáticos orientales. **[POR DECIDIR: mercado/país de lanzamiento]*
   solo envía la transcripción de la nota que se resume. Se recomienda en
   equipos con menos de 8 GB de RAM, donde el resumen local iría lento. La
   clave se guarda en el llavero del equipo.
+- **Opcional, en pruebas (solo Mac): traducir en vivo con Gemini** usando la
+  clave del propio usuario (la misma que para resumir con Gemini). Se elige
+  por carril en su tarjeta; solo se envía a Google el audio de ese carril y la
+  app pide permiso antes del primer envío de cada fuente. «Tomar notas» sigue
+  siendo local. **[POR VERIFICAR: probarlo en una llamada real.]**
 - Lingora no tiene cuenta de usuario ni servidores propios. **[POR VERIFICAR:
   si habrá analítica o telemetría en la versión pública; hoy no hay.]**
 

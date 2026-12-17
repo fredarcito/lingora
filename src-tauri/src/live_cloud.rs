@@ -56,7 +56,8 @@ impl Sessions {
     }
 }
 
-/// The private launcher can point to the primary checkout's existing .env.
+/// Debug builds read the key from the environment, then from the .env file in
+/// `LINGORA_LIVE_ENV_FILE` or, by default, the checkout's root .env.
 /// Only read the Gemini entry. Never import other providers' keys or write a copy.
 fn development_key() -> Option<String> {
     if !cfg!(debug_assertions) {
@@ -69,7 +70,9 @@ fn development_key() -> Option<String> {
             }
         }
     }
-    let file = std::env::var_os("LINGORA_LIVE_ENV_FILE")?;
+    let file = std::env::var_os("LINGORA_LIVE_ENV_FILE")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.env"));
     dotenvy::from_path_iter(file)
         .ok()?
         .flatten()
@@ -114,7 +117,7 @@ pub fn live_start(
     options: Options,
     events: Channel<Value>,
 ) -> Result<()> {
-    if !cfg!(all(debug_assertions, target_os = "macos")) || window.label() != "main" || !options.consent {
+    if !cfg!(target_os = "macos") || window.label() != "main" || !options.consent {
         return Err("access");
     }
     let sessions = state.inner().clone();

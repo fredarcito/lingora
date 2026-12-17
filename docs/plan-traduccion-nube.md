@@ -1,13 +1,16 @@
 # Live translation with Gemini
 
-**Implemented for Mac development · 2026-12-15 · based on main (e003f25).**
+**Implemented on Mac (development and release builds) · 2026-12-15 · based on main (e003f25).**
 Real Gemini synthetic speech tests passed. A real call is still pending.
 
 ## Try it
 
-Run `pnpm dev:gemini` in the checkout. This sets `VITE_LIVE_GEMINI=true`
-and `VITE_CALL_MODE=true`. The live backend also checks for a Mac debug
-build and the main window. Standard builds keep the option hidden.
+The option is on by default on Mac, in `pnpm tauri dev` and in release
+builds (the DMG); `VITE_LIVE_GEMINI=false` at build time hides it. Call
+mode needs `VITE_CALL_MODE=true` in `.env` when building. The live backend
+checks for macOS, the main window and consent. In a release build the key
+only comes from the keychain: each tester enters their own Gemini key in
+the lane's settings.
 
 In Translate call select Listen only, Both or Speak only. Open a lane's
 settings and choose local or Gemini. Start runs the selected lanes.
@@ -74,8 +77,9 @@ access. Never return the stored key to React.
 
 Never send the generic summary environment key to Google for translation.
 Debug builds fall back to `LINGORA_LIVE_GEMINI_KEY` or `GEMINI_API_KEY`.
-For linked Git worktrees the private launcher supplies the original
-checkout's existing .env path in `LINGORA_LIVE_ENV_FILE`. Only the
+They then read the checkout's root .env, or the file named in
+`LINGORA_LIVE_ENV_FILE` (for a linked worktree, the original checkout's
+.env). Only the
 GEMINI_API_KEY entry is selected from that file. No key is copied.
 Prefer the keychain. No secrets in frontend environment variables,
 preferences, logs, visible URLs or error bodies.
