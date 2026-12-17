@@ -3,17 +3,18 @@ import { t } from "@i18n";
 import { api } from "@utils/api";
 import { addToHistory, EMPTY_STATE } from "@utils/lanes";
 import { useStoredPref } from "./useStoredPref";
-import { loadMicMode, storeMicMode, loadMix, storeMix, monitorMix, consented, liveOptions, setConsent, transcriptBuffer, LISTEN, SPEAK } from "@utils/liveCloud";
+import { addUsage, loadMicMode, storeMicMode, loadMix, storeMix, monitorMix, consented, liveOptions, setConsent, transcriptBuffer, LISTEN, SPEAK } from "@utils/liveCloud";
 
 let sequence = 0;
 
 /** Session ownership stays in Rust. A fresh channel per start isolates late events. */
-export function useCloudTranslation({ inputs, recorderRef, local }) {
+export function useCloudTranslation({ inputs, recorderRef, local, mode, anyRunningRef }) {
   const [micMode, changeMicMode] = useStoredPref(loadMicMode, storeMicMode);
   const [mix, saveMix] = useStoredPref(loadMix, storeMix);
   const [speakMix, saveSpeakMix] = useStoredPref(() => loadMix(SPEAK), (next) => storeMix(next, SPEAK));
   const mixes = { [LISTEN]: mix, [SPEAK]: speakMix };
   const [state, setState] = useState({ [LISTEN]: EMPTY_STATE, [SPEAK]: EMPTY_STATE });
+  const [usage, setUsage] = useState({});
   const [meters, setMeters] = useState({});
   const [request, setRequest] = useState(null);
   const sessions = useRef({});
@@ -22,6 +23,7 @@ export function useCloudTranslation({ inputs, recorderRef, local }) {
   useEffect(() => () => {
     for (const [d, session] of Object.entries(sessions.current)) {
       clearTimeout(session.timer);
+      clearTimeout(session.notice);
       void api.liveStop(d).catch(() => {});
     }
     sessions.current = {};
@@ -33,7 +35,7 @@ export function useCloudTranslation({ inputs, recorderRef, local }) {
     let options;
     try { options = liveOptions(lane, inputs, local.volumes[d], mix, micMode, speakMix); }
     catch (e) { patch(d, { error: t("app.cloud." + e.message) }); return; }
-    const session = { timer: 0, last: performance.now(), stopped: false, pending: null };
+    const session = { timer: 0, notice: 0, last: performance.now(), stopped: false, pending: null };
     sessions.current[d] = session;
     const buffer = transcriptBuffer();
     let id = ++sequence;
@@ -53,9 +55,24 @@ export function useCloudTranslation({ inputs, recorderRef, local }) {
     };
     const receive = (event) => {
       if (sessions.current[d] !== session) return;
-      if (event.type === "ready") {
+      if (event.type === "usage") {
+        setUsage((prev) => addUsage(prev, d, event));
+      } else if (event.type === "reconnecting") {
+        if (session.stopped) return;
+        // End the draft once, but keep the note and the lane alive during the gap.
+        finish();
+        clearTimeout(session.notice);
+        setMeters((prev) => ({ ...prev, [d]: null }));
+        patch(d, { reconnecting: { attempt: event.attempt, limit: event.limit }, recovered: false });
+      } else if (event.type === "ready") {
+        if (session.stopped) return;
         session.last = performance.now();
-        if (!session.stopped) patch(d, { starting: false, running: true });
+        patch(d, { starting: false, running: true, reconnecting: null, recovered: !!event.recovered });
+        if (event.recovered) {
+          session.notice = window.setTimeout(() => {
+            if (sessions.current[d] === session) patch(d, { recovered: false });
+          }, 4500);
+        }
       } else if (event.type === "meter") {
         const now = performance.now();
         if (event.level > 0.0005) session.last = now;
@@ -69,16 +86,20 @@ export function useCloudTranslation({ inputs, recorderRef, local }) {
         else session.timer = window.setTimeout(finish, /[.!?。！？]\s*$/.test(translation) ? 650 : 2000);
       } else if (event.type === "end") {
         finish();
+        clearTimeout(session.notice);
         delete sessions.current[d];
-        patch(d, { running: false, starting: false, error: event.error ? t("app.cloud." + event.error) : null });
+        patch(d, { running: false, starting: false, reconnecting: null, recovered: false, error: !session.stopped && event.error ? t("app.cloud." + event.error) : null });
       }
     };
-    patch(d, { starting: true, error: null });
+    patch(d, { starting: true, error: null, reconnecting: null, recovered: false });
     session.pending = api.liveStart({ ...options, consent: true }, receive).catch((error) =>
       receive({ type: "end", error: ["busy", "access"].includes(error) ? error : "disconnected" }));
   };
 
   const launch = async (lanes) => {
+    // Reset once per session, including a new local-only run. A second
+    // lane or a network reconnection belongs to the current session.
+    if (!anyRunningRef?.current && !Object.keys(sessions.current).length) setUsage({ mode });
     await Promise.all(lanes.map((lane) => lane.cloud ? open(lane) : local.start(lane)));
   };
   const startMany = async (lanes) => {
@@ -123,5 +144,5 @@ export function useCloudTranslation({ inputs, recorderRef, local }) {
     local.changeVolume(d, value);
     updateOutput(d, value, mixes[d]);
   };
-  return { micMode, changeMicMode, mix, mixes, changeMix, state, meters, request, approve, cancel: () => setRequest(null), startMany, start: (lane) => startMany([lane]), stop, changeVolume };
+  return { usage: usage.mode === mode ? usage : {}, micMode, changeMicMode, mix, mixes, changeMix, state, meters, request, approve, cancel: () => setRequest(null), startMany, start: (lane) => startMany([lane]), stop, changeVolume };
 }

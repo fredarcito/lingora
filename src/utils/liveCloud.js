@@ -6,6 +6,32 @@ export const LIVE_ENABLED = /Mac/i.test(navigator.platform) && import.meta.env.V
 export const LISTEN = "remote_to_local";
 export const SPEAK = "local_to_remote";
 
+const ENGINES_KEY = "lingora.liveEngines";
+const engineChoices = (value) => ({ [LISTEN]: value?.[LISTEN] === true, [SPEAK]: value?.[SPEAK] === true });
+
+export function loadEngines(enabled = LIVE_ENABLED) {
+  if (!enabled) return {};
+  try { return engineChoices(JSON.parse(localStorage.getItem(ENGINES_KEY))); }
+  catch { return {}; }
+}
+
+export function storeEngines(value) {
+  try { localStorage.setItem(ENGINES_KEY, JSON.stringify(engineChoices(value))); }
+  catch { /* The selection still works for the current run. */ }
+}
+
+// Google Gemini 4 Live Translate, standard paid audio, 2026-12-17.
+// https://aistudio.google.com/docs/pricing#gemini-4-live-translate
+// Count the wire PCM at its native rates. Round only after summing lanes.
+export function estimatedUsd({ input = 0, output = 0 } = {}) {
+  return ((input / 16000) * 3.50 + (output / 24000) * 21) * 25 / 1_000_000;
+}
+
+export function addUsage(usage, direction, event) {
+  const prev = usage[direction] ?? { input: 0, output: 0 };
+  return { ...usage, [direction]: { input: prev.input + event.input, output: prev.output + event.output } };
+}
+
 /** Call scope never starts a microphone by itself. */
 export const inScope = (scope, direction) => scope === "both" || scope === direction;
 export const validTarget = (code) => !["bo", "yue"].includes(apiLang(code));

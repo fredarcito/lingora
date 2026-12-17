@@ -37,6 +37,8 @@
  *
  * @typedef {Object} LaneState
  * @property {boolean} running
+ * @property {{ attempt: number, limit: number } | null} [reconnecting]
+ * @property {boolean} [recovered]
  * @property {boolean} starting Loading the voice model and opening the input.
  * @property {string | null} error
  * @property {number} pending Detected sentences that have not finished playing yet.

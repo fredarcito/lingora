@@ -1,12 +1,35 @@
 import { describe, expect, it, vi } from "vitest";
 import { LANES, resolveLanes, VIRTUAL_MIC } from "./lanes";
 import { SYSTEM_AUDIO } from "./audio";
-import { storeMix, loadMicMode, storeMicMode, DEFAULT_MIX, loadMix, monitorMix, consented, inScope, LISTEN, liveOptions, setConsent, SPEAK, transcriptBuffer } from "./liveCloud";
+import { loadEngines, storeEngines, storeMix, loadMicMode, storeMicMode, DEFAULT_MIX, loadMix, monitorMix, consented, inScope, LISTEN, liveOptions, setConsent, SPEAK, transcriptBuffer } from "./liveCloud";
 
 const settings = {
   mode: "call", pair: { you: "ES", them: "EN" },
   langInfo: () => ({ female_voice: false, male_voice: false }),
 };
+
+describe("engine preferences", () => {
+  it("remembers only explicit choices, independently of consent and build flags", () => {
+    const values = new Map();
+    vi.stubGlobal("localStorage", {
+      getItem: (k) => values.get(k), setItem: (k, v) => values.set(k, v),
+    });
+    try {
+      expect(loadEngines(true)[LISTEN]).toBeFalsy();
+      storeEngines({ [LISTEN]: true, [SPEAK]: false, key: "never-save" });
+      expect(loadEngines(true)).toEqual({ [LISTEN]: true, [SPEAK]: false });
+      expect(loadEngines(false)).toEqual({});
+      expect(consented(LISTEN)).toBe(false);
+      expect([...values.values()].join("")).not.toContain("never-save");
+      storeEngines({ [LISTEN]: false, [SPEAK]: true });
+      expect(loadEngines(true)).toEqual({ [LISTEN]: false, [SPEAK]: true });
+      values.set("lingora.liveEngines", '{"remote_to_local":"false"}');
+      expect(loadEngines(true)[LISTEN]).toBe(false);
+      values.set("lingora.liveEngines", "{");
+      expect(loadEngines(true)).toEqual({});
+    } finally { vi.unstubAllGlobals(); }
+  });
+});
 
 describe("call directions", () => {
   it.each([[LISTEN, true, false], [SPEAK, false, true], ["both", true, true]])(

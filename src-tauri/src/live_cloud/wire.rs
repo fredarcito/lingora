@@ -41,6 +41,8 @@ fn status(code: u64) -> &'static str {
         400 | 401 => "invalid",
         402 | 403 | 404 => "access",
         429 => "quota",
+        408 => "offline",
+        400..=499 => "protocol",
         _ => "disconnected",
     }
 }
@@ -92,15 +94,30 @@ pub async fn next<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
                     "quota"
                 } else if reason.contains("permission") || reason.contains("billing") {
                     "access"
+                } else if reason.contains("idle")
+                    || reason.contains("timeout")
+                    || reason.contains("timed out")
+                    || reason.contains("inactivity")
+                    || reason.contains("session expired")
+                {
+                    "disconnected"
+                } else if matches!(u16::from(c.code), 1002 | 1003 | 1007 | 1008 | 1009) {
+                    "protocol"
                 } else {
                     "disconnected"
                 });
             }
             Message::Close(None) => return Err("disconnected"),
+            Message::Pong(_) => return Ok(Value::Null),
             Message::Text(_) | Message::Binary(_) => {
                 let v: Value = serde_json::from_slice(&frame.into_data()).map_err(|_| "protocol")?;
                 if let Some(error) = v.get("error") {
-                    return Err(status(error["code"].as_u64().unwrap_or_default()));
+                    return Err(match error["status"].as_str() {
+                        Some("RESOURCE_EXHAUSTED") => "quota",
+                        Some("UNAUTHENTICATED" | "INVALID_ARGUMENT") => "invalid",
+                        Some("PERMISSION_DENIED") => "access",
+                        _ => status(error["code"].as_u64().unwrap_or_default()),
+                    });
                 }
                 return Ok(v);
             }
@@ -164,6 +181,57 @@ mod tests {
         assert_eq!(target("TL"), Ok("fil"));
         assert_eq!(target("ZH"), Ok("zh-Hans"));
         assert!(target("unknown").is_err());
+    }
+
+    #[test]
+    fn terminal_errors_are_not_treated_as_network_failures() {
+        for (code, expected) in [
+            (400, "invalid"),
+            (401, "invalid"),
+            (403, "access"),
+            (429, "quota"),
+            (408, "offline"),
+            (503, "disconnected"),
+        ] {
+            assert_eq!(status(code), expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn distinguish_idle_close_from_denied_access() {
+        use tokio_tungstenite::tungstenite::protocol::{frame::coding::CloseCode, CloseFrame};
+        for (reason, expected) in [
+            ("Idle timeout", "disconnected"),
+            ("Permission denied", "access"),
+            ("Policy violation", "protocol"),
+        ] {
+            let (a, b) = tokio::io::duplex(1024);
+            let mut client = WebSocketStream::from_raw_socket(a, Role::Client, None).await;
+            let mut server = WebSocketStream::from_raw_socket(b, Role::Server, None).await;
+            server
+                .close(Some(CloseFrame {
+                    code: CloseCode::Policy,
+                    reason: reason.into(),
+                }))
+                .await
+                .unwrap();
+            assert_eq!(next(&mut client).await, Err(expected));
+        }
+    }
+
+    #[tokio::test]
+    async fn pong_is_visible_to_the_heartbeat() {
+        let (a, b) = tokio::io::duplex(1024);
+        let mut client = WebSocketStream::from_raw_socket(a, Role::Client, None).await;
+        let mut server = WebSocketStream::from_raw_socket(b, Role::Server, None).await;
+        server.send(Message::Pong(Vec::new().into())).await.unwrap();
+        assert_eq!(
+            timeout(Duration::from_secs(1), next(&mut client))
+                .await
+                .unwrap()
+                .unwrap(),
+            Value::Null
+        );
     }
 
     #[test]

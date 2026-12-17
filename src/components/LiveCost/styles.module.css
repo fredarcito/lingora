@@ -1,0 +1,35 @@
+.cost {
+  margin: 0 2px 10px;
+  color: var(--text-2);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.cost summary {
+  cursor: pointer;
+  width: fit-content;
+  border-radius: 4px;
+}
+
+.cost summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.cost strong {
+  margin-inline-start: 6px;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.breakdown {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 24px;
+  margin: 8px 0 4px 14px;
+}
+
+.cost p {
+  margin: 0 0 4px 14px;
+  line-height: 1.45;
+}

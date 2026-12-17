@@ -21,7 +21,7 @@ in the call app. With Listen only, keep using the physical mic in the call.
 Use headphones for the first test.
 
 Choose the audio source carefully. The system tap includes other apps,
-not just the meeting. Local is the default at launch. Take notes remains
+not just the meeting. The first launch defaults to local processing. Later launches restore each lane’s selection without starting capture. Take notes remains
 local even when translation lanes use Gemini. Summary consent and audio
 consent are independent.
 
@@ -37,7 +37,7 @@ consent are independent.
 
 - Use the existing Segmented control in LaneCard settings for local or
   Gemini, with a visible Gemini indicator even on the compact card.
-  Start each app launch local. Allow different engines simultaneously.
+  Remember the selected engine per lane. Keep this preference separate from consent. Allow different engines simultaneously.
   Lock engine, devices and target during a session. Keep
   volume and caption display live. Show automatic source detection.
 - Before the first transmission, identify Google, the source (all captured
@@ -166,6 +166,38 @@ and [Live message reference](https://aistudio.google.com/api-reference/live).
    send realtimeInput.audioStreamEnd true if ready, allow a bounded text
    flush, close normally and release queues. Also clean up on errors,
    window destruction and exit. Ignore late events from previous runs.
+
+## Session cost estimate
+
+The counter uses the [standard Gemini 4 Live Translate audio prices](https://aistudio.google.com/docs/pricing#gemini-4-live-translate) checked on 2026-12-17. Each second represents 25 tokens at USD 3.50 per million input tokens or USD 21 per million output tokens. Count successfully sent PCM16 at 16 kHz and returned PCM16 at 24 kHz before playback. Include silence actually sent and output muted by the user. Do not charge elapsed time during a gap. Keep a single estimate for a session across automatic retries and lane changes. The estimate is held in memory. Free tier, credits and server-side billing can differ.
+
+## Automatic recovery
+
+Each active lane owns its capture, output, consent and retry budget. A transport
+failure retries after 1, 2, 4, 8, 15 and 30 seconds, in addition to handshake
+time. A responsive session lasting 30 seconds replenishes the budget. Stop
+cancels backoff or connection immediately. Invalid credentials, access, quota,
+protocol and physical device failures require intervention.
+
+On a gap, Speak silences Lingora Mic including the original monitor. Both
+directions discard pending output, close the current text fragment once and
+keep the note open. A new handshake starts with fresh PCM, the last mixer
+settings and the same devices. Speech during the gap is lost. No extra lane
+or alternative audio source starts.
+
+After 12 seconds without a reply a WebSocket ping checks the connection.
+Another 8 seconds without a response triggers recovery. Independently, a
+20-second window with at least 6 seconds of elevated signal or 40 untranslated
+source characters can trigger one speculative restart until translation resumes.
+The signal heuristic can mistake music for speech. Target-language transcripts
+reset the window. A first playback overflow drops stale audio locally. A second
+within 30 seconds reports an output problem.
+
+Loopback tests use synthetic samples and local sockets. For a real call,
+verify both directions, cut Wi-Fi briefly, adjust volume, then restore Wi-Fi.
+Check that no speech from the gap reaches the call, that both lanes resume
+and that the note remains open. Repeat with Stop during the outage and verify
+that neither lane restarts.
 
 ## Frontend and notes
 

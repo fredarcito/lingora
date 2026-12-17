@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import Diagnostics from "@components/Diagnostics";
 import LaneCard from "@components/LaneCard";
+import LiveCost from "@components/LiveCost";
 import SaveNotesBar from "@components/SaveNotesBar";
 import LaneSettings from "@components/LaneSettings";
 import TopBar from "@components/TopBar";
@@ -16,7 +17,7 @@ import { t, useT } from "@i18n";
 import { MLX_NOTES } from "@utils/notesAsr";
 import { useAudioRoute } from "@hooks/useAudioRoute.js";
 import { useCloudTranslation } from "@hooks/useCloudTranslation";
-import { inScope, LISTEN, SPEAK } from "@utils/liveCloud";
+import { inScope, LISTEN, SPEAK, loadEngines, storeEngines } from "@utils/liveCloud";
 import { useDevices } from "@hooks/useDevices.js";
 import { useFloatingCaptions } from "@hooks/useFloatingCaptions.js";
 import { useLaneSettings } from "@hooks/useLaneSettings.js";
@@ -68,7 +69,7 @@ export default function App() {
 
   // Reunión en línea: el audio del Mac y tu micrófono a la vez.
   const meeting = mode === "notes" && notesInput === "meeting" && systemAudio;
-  const [engines, setEngines] = useState({});
+  const [engines, changeEngines] = useStoredPref(loadEngines, storeEngines);
   const [scope, setScope] = useState("both");
   const lanes = resolveLanes(laneSettings, { engines, pair, mode, meeting, notesInput, notesListen, notesCaptions, floating, noTranslate, systemAudio, langInfo });
   // El modo rápido se lee en cada trozo: se puede comparar sin detener el carril.
@@ -89,7 +90,7 @@ export default function App() {
   };
 
   const local = useTranslationPipeline({ lanesRef, languagesRef, recorderRef });
-  const cloud = useCloudTranslation({ inputs: devices.inputs, recorderRef, local });
+  const cloud = useCloudTranslation({ inputs: devices.inputs, recorderRef, local, mode, anyRunningRef });
   const { runtime, volumes, multiVoice } = local;
   const { changeVolume, stop } = cloud;
   const enabled = (lane) => mode !== "call" || inScope(scope, lane.direction);
@@ -268,12 +269,15 @@ export default function App() {
               locked={running.some((lane) => !lane.cloud && state[lane.direction].starting)}
               onToggle={() => anyRunning ? running.forEach((lane) => void stop(lane)) : cloud.startMany(visible)}
             />}
+            {(visible.some((lane) => lane.cloud) || cloud.usage[LISTEN] || cloud.usage[SPEAK]) && (
+              <LiveCost usage={cloud.usage} lanes={visible} running={anyRunning} />
+            )}
             <div className={cx("lanes", visible.length === 1 && "single", focused && FOCUS_CLASS[focused])}>
               {visible.map((lane) => (
                 <LaneCard
                   key={lane.direction}
                   lane={lane}
-                  onEngine={(on) => setEngines((prev) => ({ ...prev, [lane.direction]: on }))}
+                  onEngine={(on) => changeEngines({ ...engines, [lane.direction]: on })}
                   compact={Boolean(focused) && focused !== lane.direction}
                   original={mode === "video" && lane.direction === "remote_to_local" ? noTranslate : undefined}
                   onOriginal={changeNoTranslate}

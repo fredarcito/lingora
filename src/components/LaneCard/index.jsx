@@ -116,17 +116,19 @@ export default function LaneCard({ lane, micMode, onMicMode, mix, onMix, onEngin
     if (showHistory) toBottom("instant");
   }, [showHistory, toBottom]);
 
-  const status = s.starting
+  const status = s.reconnecting ? t("app.cloud.reconnecting", s.reconnecting)
+    : s.recovered ? t("app.cloud.recovered")
+    : s.starting
     ? t("app.lane.status.preparing")
     : !s.running
       ? t("app.lane.status.paused")
       : meter?.speaking
         ? t("app.lane.status.detecting")
         : t("app.lane.status.listening");
-  const noSignal = s.running && meter && meter.silentSecs > NO_SIGNAL_SECS;
+  const noSignal = !s.reconnecting && s.running && meter && meter.silentSecs > NO_SIGNAL_SECS;
   // Square root: the voice through BlackHole comes in at a low level.
   const level = s.running && meter ? Math.min(1, Math.sqrt(meter.level) * 3) : 0;
-  const barsMode = !s.running || noSignal ? null : meter?.speaking ? "isSpeaking" : "isListening";
+  const barsMode = s.reconnecting || !s.running || noSignal ? null : meter?.speaking ? "isSpeaking" : "isListening";
   const entries = [...s.history].reverse();
   const same = !lane.cloud && lane.sourceLang === lane.targetLang;
   const speaks = lane.speak && !same;
@@ -342,9 +344,9 @@ export default function LaneCard({ lane, micMode, onMicMode, mix, onMix, onEngin
           {s.starting && lane.cloud ? <StopIcon /> : s.starting ? <Spinner /> : s.running ? <StopIcon /> : <PlayIcon />}
         </button>
         <div className={styles.controlStatus}>
-          <span className={styles.statusText}>{status}</span>
+          <span className={styles.statusText} aria-live={lane.cloud ? "polite" : undefined}>{status}</span>
           <span className={styles.statusSub}>
-            {s.pending > 0 ? t("app.lane.queued", { count: s.pending }) : s.running ? t("app.lane.autoTranslating") : t("app.lane.pressToStart")}
+            {s.reconnecting ? t("app.cloud.gap") : s.recovered ? t("app.cloud.resumed") : s.pending > 0 ? t("app.lane.queued", { count: s.pending }) : s.running ? t("app.lane.autoTranslating") : t("app.lane.pressToStart")}
           </span>
         </div>
         {saveNotes !== undefined && (

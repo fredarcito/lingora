@@ -677,6 +677,13 @@ impl LiveOutput {
         self.0.shared.gain.store(gain.clamp(0., 2.).to_bits(), std::sync::atomic::Ordering::Relaxed);
     }
 
+    /// Discard even the queued original voice until the next successful handshake.
+    pub fn suspend_mic(&self) {
+        if let Some(monitor) = self.0.shared.monitor.get() {
+            monitor.set(mix::Mix { original: 0., ..monitor.settings() });
+        }
+    }
+
     pub fn failed(&self) -> bool {
         self.0.shared.dead.load(std::sync::atomic::Ordering::Relaxed)
     }
@@ -721,6 +728,23 @@ mod live_tests {
             }),
             _stop: stop,
         })
+    }
+
+    #[test]
+    fn reconnect_mutes_original_voice_and_drops_buffered_mic_samples() {
+        let speak = output();
+        let mix = mix::Mix { original: 0.15, duck: true, normalize: true };
+        let monitor = speak.monitor(mix);
+        let mut phase = 0;
+        monitor.feed_mic(&[0.4; 1600], 16000, &mut phase);
+        assert!(!monitor.frames.lock().unwrap().is_empty());
+        speak.suspend_mic();
+        monitor.feed_mic(&[0.5; 1600], 16000, &mut phase);
+        assert!(monitor.frames.lock().unwrap().is_empty());
+        speak.volume(1.5, Some(mix));
+        monitor.feed_mic(&[0.6; 1600], 16000, &mut phase);
+        assert_eq!(monitor.settings().original, 0.15);
+        assert!(!monitor.frames.lock().unwrap().is_empty());
     }
 
     #[test]

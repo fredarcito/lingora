@@ -1,6 +1,11 @@
 //! One native capture, WebSocket and independently cancellable output per live lane.
 mod pcm;
+mod recovery;
+#[cfg(test)]
+mod recovery_tests;
 mod wire;
+mod usage;
+use usage::Usage;
 
 use crate::{
     audio::{mix::Mix, LiveOutput},
@@ -11,6 +16,7 @@ use crate::{
 };
 use cpal::traits::{DeviceTrait, HostTrait};
 use futures_util::SinkExt;
+use recovery::{Health, Recovery};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 use tauri::ipc::Channel;
@@ -18,6 +24,7 @@ use tokio::{
     sync::{mpsc, watch},
     time::{timeout, Duration, Instant},
 };
+use tokio_tungstenite::tungstenite::Message;
 
 type Result<T> = std::result::Result<T, &'static str>;
 const MIC: &str = "Lingora Mic";
@@ -237,7 +244,7 @@ fn content(msg: &Value, output: Option<&LiveOutput>, events: &Channel<Value>) ->
         } else if let Some(parts) = c["modelTurn"]["parts"].as_array() {
             for data in parts.iter().filter_map(|p| p.get("inlineData")) {
                 if !out.push(&wire::samples(data)?) {
-                    return Err("output");
+                    return Err("backlog");
                 }
             }
         }
@@ -251,19 +258,20 @@ fn content(msg: &Value, output: Option<&LiveOutput>, events: &Channel<Value>) ->
                 json!({"type":"text", "source":input["text"], "language":input["languageCode"],
             "translation":translated["text"], "done":done}),
             )
-            .map_err(|_| "disconnected")?;
+            .map_err(|_| "closed")?;
     }
     Ok(done)
 }
 
-async fn finish(socket: &mut wire::Socket, output: Option<&LiveOutput>, events: &Channel<Value>, tail: &[u8]) {
+async fn finish(socket: &mut wire::Socket, output: Option<&LiveOutput>, usage: &Usage<'_>, tail: &[u8]) {
     let _ = timeout(Duration::from_millis(750), async {
-        if !tail.is_empty() {
-            let _ = socket.send(wire::audio(tail)).await;
+        if !tail.is_empty() && socket.send(wire::audio(tail)).await.is_ok() {
+            usage.sent(tail.len());
         }
         let _ = socket.send(wire::end()).await;
         while let Ok(msg) = wire::next(socket).await {
-            if content(&msg, output, events).unwrap_or(true) {
+            usage.received(&msg);
+            if content(&msg, output, usage.events).unwrap_or(true) {
                 break;
             }
         }
@@ -321,38 +329,162 @@ async fn run(
     volume: &mut watch::Receiver<(f32, Option<Mix>)>,
 ) -> Result<()> {
     let target = wire::target(&opts.target)?;
-    let (tx, mut rx) = mpsc::channel(16);
-    let prepare = async {
-        let (secret, _) = credential().await?;
-        // Leave native playback untouched until the cloud session is ready.
-        let socket = wire::connect(secret.trim(), target).await?;
-        let devices = tokio::task::spawn_blocking(move || open(opts, tx))
-            .await
-            .map_err(|_| "input")??;
-        if devices.rate == 0 {
-            return Err("input");
-        }
-        Ok((secret, devices, socket))
-    };
-    let (secret, devices, mut socket) = tokio::select! {
+    let (secret, _) = tokio::select! {
         biased;
         _ = stopped.changed() => return Ok(()),
-        ready = prepare => ready?,
+        result = credential() => result?,
     };
-    while rx.try_recv().is_ok() {}
-    events.send(json!({"type":"ready"})).map_err(|_| "disconnected")?;
-    let mut encoder = pcm::Encoder::new(devices.rate);
-    let output = devices.output.as_ref();
-    if let Some(out) = output {
-        let (gain, mix) = *volume.borrow_and_update();
-        out.volume(gain, mix);
+    supervise(
+        opts,
+        events,
+        stopped,
+        volume,
+        target,
+        || wire::connect(secret.trim(), target),
+        open,
+    )
+    .await
+}
+
+type Volume = watch::Receiver<(f32, Option<Mix>)>;
+type Blocks = mpsc::Receiver<(Instant, Vec<f32>)>;
+
+// Keep the original capture and device handles pinned across reconnects.
+// Reopening the system default could silently select a different microphone.
+async fn supervise<F, Fut>(
+    opts: Options,
+    events: &Channel<Value>,
+    stopped: &mut watch::Receiver<bool>,
+    volume: &mut Volume,
+    target: &'static str,
+    connect: F,
+    capture: impl FnOnce(Options, mpsc::Sender<(Instant, Vec<f32>)>) -> Result<Devices> + Send + 'static,
+) -> Result<()>
+where
+    F: Fn() -> Fut,
+    Fut: std::future::Future<Output = Result<wire::Socket>>,
+{
+    let usage = Usage::new(events);
+    let (tx, mut rx) = mpsc::channel(16);
+    let speak = opts.direction == Direction::LocalToRemote;
+    let mut open_once = Some(move || capture(opts, tx));
+    let mut devices: Option<Devices> = None;
+    let mut recovery = Recovery::default();
+    let mut delay = Duration::ZERO;
+    loop {
+        let pause = delay;
+        let dial = async {
+            if !pause.is_zero() {
+                tokio::time::sleep(pause).await;
+            }
+            connect().await
+        };
+        tokio::pin!(dial);
+        let connected = loop {
+            tokio::select! {
+                biased;
+                _ = stopped.changed() => return Ok(()),
+                _ = volume.changed() => {
+                    let (gain, mix) = *volume.borrow_and_update();
+                    if !speak {
+                        if let Some(out) = devices.as_ref().and_then(|d| d.output.as_ref()) { out.volume(gain, mix); }
+                    }
+                }
+                result = &mut dial => break result,
+            }
+        };
+        let error = match connected {
+            Err(error) => error,
+            Ok(mut socket) => {
+                if let Some(open) = open_once.take() {
+                    devices = Some(tokio::select! {
+                        biased;
+                        _ = stopped.changed() => return Ok(()),
+                        ready = tokio::task::spawn_blocking(open) => ready.map_err(|_| "input")??,
+                    });
+                }
+                let dev = devices.as_ref().unwrap();
+                if dev.rate == 0 || rx.is_closed() {
+                    return Err("input");
+                }
+                let output = dev.output.as_ref();
+                if output.is_some_and(LiveOutput::failed) {
+                    return Err("output");
+                }
+                // No pending audio, resampler history or partial packets may cross a gap.
+                while rx.try_recv().is_ok() {}
+                let mut encoder = pcm::Encoder::new(dev.rate);
+                events
+                    .send(json!({"type":"ready","recovered":!delay.is_zero()}))
+                    .map_err(|_| "disconnected")?;
+                if let Some(out) = output {
+                    let (gain, mix) = *volume.borrow_and_update();
+                    out.volume(gain, mix);
+                }
+                let result = stream(
+                    &mut socket,
+                    &mut encoder,
+                    dev.rate,
+                    &mut rx,
+                    output,
+                    &usage,
+                    stopped,
+                    volume,
+                    target,
+                    &connect,
+                    &mut recovery,
+                )
+                .await;
+                if let Some(out) = output {
+                    if speak {
+                        out.suspend_mic();
+                    }
+                    out.clear();
+                }
+                match result {
+                    Ok(()) => {
+                        drop(devices);
+                        finish(&mut socket, None, &usage, &encoder.tail()).await;
+                        return Ok(());
+                    }
+                    Err("closed") => return Ok(()),
+                    Err(e) => e,
+                }
+            }
+        };
+        delay = recovery.retry(error)?;
+        events
+            .send(json!({"type":"reconnecting","attempt":recovery.attempts,"limit":recovery::DELAYS.len()}))
+            .map_err(|_| "disconnected")?;
     }
+}
+
+async fn stream<F, Fut>(
+    socket: &mut wire::Socket,
+    encoder: &mut pcm::Encoder,
+    rate: u32,
+    rx: &mut Blocks,
+    output: Option<&LiveOutput>,
+    usage: &Usage<'_>,
+    stopped: &mut watch::Receiver<bool>,
+    volume: &mut Volume,
+    target: &'static str,
+    connect: &F,
+    recovery: &mut Recovery,
+) -> Result<()>
+where
+    F: Fn() -> Fut,
+    Fut: std::future::Future<Output = Result<wire::Socket>>,
+{
+    let events = usage.events;
+    let mut health = Health::new(Instant::now(), target);
     let mut input = InputClock::new(Instant::now());
     let mut replacement = None;
     let mut deadline = None;
     let mut standby = None;
     let mut draining = None;
     let mut retries = 0;
+    let mut last_clear: Option<Instant> = None;
     'stream: loop {
         tokio::select! {
             biased;
@@ -367,7 +499,7 @@ async fn run(
                     Ok(fresh) => standby = Some(fresh),
                     Err("offline" | "disconnected") if retries < 2 => {
                         retries += 1;
-                        replacement = Some(Box::pin(wire::connect(secret.trim(), target)));
+                        replacement = Some(Box::pin(connect()));
                     }
                     Err(error) => return Err(error),
                 }
@@ -376,33 +508,59 @@ async fn run(
                 draining = None;
                 let _ = events.send(json!({"type":"text","done":true}));
             }
-            msg = wire::next(&mut socket), if draining.is_none() => {
+            msg = wire::next(socket), if draining.is_none() => {
                 let msg = msg?;
+                usage.received(&msg);
+                health.received(Instant::now(), &msg, recovery);
                 if let Some(go) = msg.get("goAway") {
                     if deadline.is_none() {
                         let seconds = go["timeLeft"].as_str().and_then(|s| s.trim_end_matches('s').parse::<f64>().ok())
                             .filter(|s| s.is_finite()).unwrap_or(5.);
                         deadline = Some(Instant::now() + Duration::from_secs_f64((seconds-2.).clamp(0., 8.)));
-                        replacement = Some(Box::pin(wire::connect(secret.trim(),target)));
+                        replacement = Some(Box::pin(connect()));
                     }
                 }
-                content(&msg, output, events)?;
+                // A one-off playback backlog is local. Clear it and keep this
+                // session. Persistent stalls require checking the device.
+                match content(&msg, output, events) {
+                    Err("backlog") => {
+                        if last_clear.is_some_and(|at| at.elapsed() < Duration::from_secs(30)) {
+                            return Err("output");
+                        }
+                        last_clear = Some(Instant::now());
+                        if let Some(out) = output { out.clear(); }
+                        content(&msg, output, events).map_err(|e| if e == "backlog" { "output" } else { e })?;
+                    }
+                    result => { result?; }
+                }
             }
-            block = input.next(&mut rx, devices.rate) => {
+            _ = tokio::time::sleep_until(health.deadline), if draining.is_none() => {
+                health.ping(Instant::now())?;
+                tokio::select! {
+                    biased;
+                    _ = stopped.changed() => break,
+                    result = timeout(Duration::from_secs(2), socket.send(Message::Ping(Vec::new().into()))) => {
+                        result.map_err(|_| "offline")?.map_err(|_| "disconnected")?;
+                    }
+                }
+            }
+            block = input.next(rx, rate) => {
                 let block = block?;
                 if output.is_some_and(LiveOutput::failed) { return Err("output"); }
                 let level = (block.iter().map(|x| x*x).sum::<f32>() / block.len().max(1) as f32).sqrt();
-                events.send(json!({"type":"meter","level":level})).map_err(|_| "disconnected")?;
+                events.send(json!({"type":"meter","level":level})).map_err(|_| "closed")?;
                 if standby.is_some() && (level < 0.001 || deadline.is_some_and(|d| Instant::now() >= d)) {
-                    let mut old = std::mem::replace(&mut socket, standby.take().unwrap());
+                    let mut old = std::mem::replace(socket, standby.take().unwrap());
+                    health = Health::new(Instant::now(), target);
                     deadline = None;
                     retries = 0;
                     // Continue sending new audio while draining the old response.
                     // Do not display or play new output ahead of that tail.
                     draining = Some(Box::pin(async move {
-                        finish(&mut old, output, events, &[]).await;
+                        finish(&mut old, output, usage, &[]).await;
                     }));
                 }
+                health.input(Instant::now(), level, block.len() as f32 / rate as f32, recovery)?;
                 if block.is_empty() { continue; }
                 for bytes in encoder.push(&block) {
                     // A stalled upload must not delay muting the original mic.
@@ -418,6 +576,7 @@ async fn run(
                             }
                             sent = &mut send => {
                                 sent.map_err(|_| "offline")?.map_err(|_| "disconnected")?;
+                                usage.sent(bytes.len());
                                 break;
                             }
                         }
@@ -426,9 +585,6 @@ async fn run(
             }
         }
     }
-    drop(draining);
-    drop(devices);
-    finish(&mut socket, None, events, &encoder.tail()).await;
     Ok(())
 }
 
