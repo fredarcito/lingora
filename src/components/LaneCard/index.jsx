@@ -64,7 +64,7 @@ const voiceCache = new Map();
  * Lane card: header, main control, settings (in a dialog) and the
  * translations as subtitles (the most recent one at the bottom, highlighted).
  */
-export default function LaneCard({ lane, micMode, onMicMode, mix, onMix, onEngine, compact, original, onOriginal, state: s, meter, volume, inputs, onToggle, onChange, onVolume, saveNotes, onSaveNotes, floating, onFloating, onOpenSettings, multiVoice }) {
+export default function LaneCard({ lane, micMode, onMicMode, mix, onMix, onEngine, compact, original, onOriginal, state: s, meter, volume, inputs, startBoth, onToggle, onChange, onVolume, saveNotes, onSaveNotes, floating, onFloating, onOpenSettings, multiVoice }) {
   const t = useT();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [mixerOpen, setMixerOpen] = useState(false);
@@ -116,6 +116,7 @@ export default function LaneCard({ lane, micMode, onMicMode, mix, onMix, onEngin
     if (showHistory) toBottom("instant");
   }, [showHistory, toBottom]);
 
+  const playLabel = startBoth ? t("app.lane.startBoth") : t("app.lane.start");
   const status = s.reconnecting ? t("app.cloud.reconnecting", s.reconnecting)
     : s.recovered ? t("app.cloud.recovered")
     : s.starting
@@ -339,14 +340,14 @@ export default function LaneCard({ lane, micMode, onMicMode, mix, onMix, onEngin
           className={cx(styles.toggle, s.running && styles.isRunning)}
           onClick={onToggle}
           disabled={s.starting && !lane.cloud}
-          title={s.running || s.starting ? t("app.lane.stop") : t("app.lane.start")}
+          title={s.running || s.starting ? t("app.lane.stop") : playLabel}
         >
           {s.starting && lane.cloud ? <StopIcon /> : s.starting ? <Spinner /> : s.running ? <StopIcon /> : <PlayIcon />}
         </button>
         <div className={styles.controlStatus}>
           <span className={styles.statusText} aria-live={lane.cloud ? "polite" : undefined}>{status}</span>
           <span className={styles.statusSub}>
-            {s.reconnecting ? t("app.cloud.gap") : s.recovered ? t("app.cloud.resumed") : s.pending > 0 ? t("app.lane.queued", { count: s.pending }) : s.running ? t("app.lane.autoTranslating") : t("app.lane.pressToStart")}
+            {s.reconnecting ? t("app.cloud.gap") : s.recovered ? t("app.cloud.resumed") : s.pending > 0 ? t("app.lane.queued", { count: s.pending }) : s.running ? t("app.lane.autoTranslating") : startBoth ? playLabel : t("app.lane.pressToStart")}
           </span>
         </div>
         {saveNotes !== undefined && (

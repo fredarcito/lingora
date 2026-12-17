@@ -24,12 +24,10 @@ describe("live translation controls", () => {
     expect(render(true, 1)).not.toContain("15%");
     expect(render(true, 0).match(/aria-valuetext="0%"/g)).toHaveLength(2);
   });
-  it.each([LISTEN, SPEAK, "both"])("only adds a shared control for two lanes (%s)", (scope) => {
-    for (const running of [false, true]) {
-      const html = renderToStaticMarkup(<SaveNotesBar scope={scope} running={running} checked={false} onChange={() => {}} />);
-      const actions = (html.match(/<button[^>]*>/g) ?? []).filter((tag) => !tag.includes('role="radio"'));
-      expect(actions).toHaveLength(scope === "both" ? 1 : 0);
-    }
+  it.each([LISTEN, SPEAK, "both"])("leaves playback controls on the cards (%s)", (scope) => {
+    const html = renderToStaticMarkup(<SaveNotesBar scope={scope} checked={false} onChange={() => {}} />);
+    const actions = (html.match(/<button[^>]*>/g) ?? []).filter((tag) => !tag.includes('role="radio"'));
+    expect(actions).toHaveLength(0);
   });
   it("offers three call directions and selects exactly one", () => {
     const html = renderToStaticMarkup(<SaveNotesBar scope={SPEAK} checked={false} onChange={() => {}} />);

@@ -17,7 +17,7 @@ import { t, useT } from "@i18n";
 import { MLX_NOTES } from "@utils/notesAsr";
 import { useAudioRoute } from "@hooks/useAudioRoute.js";
 import { useCloudTranslation } from "@hooks/useCloudTranslation";
-import { inScope, LISTEN, SPEAK, loadEngines, storeEngines } from "@utils/liveCloud";
+import { inScope, LISTEN, SPEAK, loadEngines, storeEngines, toggleTranslation } from "@utils/liveCloud";
 import { useDevices } from "@hooks/useDevices.js";
 import { useFloatingCaptions } from "@hooks/useFloatingCaptions.js";
 import { useLaneSettings } from "@hooks/useLaneSettings.js";
@@ -99,6 +99,7 @@ export default function App() {
   ]));
   const state = select("state");
   const meters = select("meters");
+  // The floating caption control only operates Listen.
   const start = async (lane) => {
     const s = state[lane.direction];
     if (enabled(lane) && !s.starting && !s.running && !cloud.request) await cloud.start(lane);
@@ -265,9 +266,7 @@ export default function App() {
               onChange={changeSaveNotes}
               scope={scope}
               onScope={changeScope}
-              running={anyRunning}
               locked={running.some((lane) => !lane.cloud && state[lane.direction].starting)}
-              onToggle={() => anyRunning ? running.forEach((lane) => void stop(lane)) : cloud.startMany(visible)}
             />}
             {(visible.some((lane) => lane.cloud) || cloud.usage[LISTEN] || cloud.usage[SPEAK]) && (
               <LiveCost usage={cloud.usage} lanes={visible} running={anyRunning} />
@@ -290,7 +289,8 @@ export default function App() {
                   volume={volumes[lane.direction]}
                   inputs={inputs}
                   onOpenSettings={() => setView("settings")}
-                  onToggle={() => (state[lane.direction].running || state[lane.direction].starting ? stop(lane) : start(lane))}
+                  startBoth={visible.length === 2 && !anyRunning}
+                  onToggle={() => toggleTranslation(lane, visible, state, cloud)}
                   onChange={(patch) => updateLane(lane.direction, patch)}
                   onVolume={(v) => changeVolume(lane.direction, v)}
                   saveNotes={mode === "video" && lane.direction === "remote_to_local" ? saveNotes : undefined}

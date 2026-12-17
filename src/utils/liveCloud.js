@@ -32,6 +32,14 @@ export function addUsage(usage, direction, event) {
   return { ...usage, [direction]: { input: prev.input + event.input, output: prev.output + event.output } };
 }
 
+/** Both main Play buttons share the visible lanes. Stop remains per lane. */
+export function toggleTranslation(lane, visible, state, cloud) {
+  const active = (l) => state[l.direction].running || state[l.direction].starting;
+  if (active(lane)) return cloud.stop(lane);
+  if (cloud.request || !visible.includes(lane)) return;
+  return cloud.startMany(visible.filter((l) => !active(l)));
+}
+
 /** Call scope never starts a microphone by itself. */
 export const inScope = (scope, direction) => scope === "both" || scope === direction;
 export const validTarget = (code) => !["bo", "yue"].includes(apiLang(code));

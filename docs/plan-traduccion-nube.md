@@ -13,8 +13,10 @@ only comes from the keychain: each tester enters their own Gemini key in
 the lane's settings.
 
 In Translate call select Listen only, Both or Speak only. Open a lane's
-settings and choose local or Gemini. Start runs the selected lanes.
-Each card can also start or stop independently. Narrowing the selection
+settings and choose local or Gemini. In Both, either card’s Play button
+starts both lanes together. Stop affects only its own card. Pressing Play
+again starts just the missing lane. The floating captions control remains
+Listen-only. Narrowing the selection
 stops the removed lanes. Expanding it does not turn on new inputs until
 you start them. For Speak, install Lingora Mic in Settings and select it
 in the call app. With Listen only, keep using the physical mic in the call.

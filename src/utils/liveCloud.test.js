@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { LANES, resolveLanes, VIRTUAL_MIC } from "./lanes";
 import { SYSTEM_AUDIO } from "./audio";
-import { loadEngines, storeEngines, storeMix, loadMicMode, storeMicMode, DEFAULT_MIX, loadMix, monitorMix, consented, inScope, LISTEN, liveOptions, setConsent, SPEAK, transcriptBuffer } from "./liveCloud";
+import { toggleTranslation, loadEngines, storeEngines, storeMix, loadMicMode, storeMicMode, DEFAULT_MIX, loadMix, monitorMix, consented, inScope, LISTEN, liveOptions, setConsent, SPEAK, transcriptBuffer } from "./liveCloud";
 
 const settings = {
   mode: "call", pair: { you: "ES", them: "EN" },
@@ -28,6 +28,36 @@ describe("engine preferences", () => {
       values.set("lingora.liveEngines", "{");
       expect(loadEngines(true)).toEqual({});
     } finally { vi.unstubAllGlobals(); }
+  });
+});
+
+describe("lane playback", () => {
+  const listen = { direction: LISTEN, cloud: true };
+  const speak = { direction: SPEAK, cloud: false };
+  const both = [listen, speak];
+  const idle = { [LISTEN]: {}, [SPEAK]: {} };
+  it.each(both)("starts both lanes through the shared consent check from $direction", (lane) => {
+    const cloud = { startMany: vi.fn() };
+    toggleTranslation(lane, both, idle, cloud);
+    expect(cloud.startMany).toHaveBeenCalledExactlyOnceWith(both);
+  });
+  it.each(both)("only starts the selected lane for $direction", (lane) => {
+    const cloud = { startMany: vi.fn() };
+    toggleTranslation(lane, [lane], idle, cloud);
+    expect(cloud.startMany).toHaveBeenCalledExactlyOnceWith([lane]);
+  });
+  it.each(["running", "starting"])("does not restart a %s lane and keeps Stop independent", (flag) => {
+    const cloud = { startMany: vi.fn(), stop: vi.fn() };
+    const state = { ...idle, [SPEAK]: { [flag]: true } };
+    toggleTranslation(listen, both, state, cloud);
+    expect(cloud.startMany).toHaveBeenCalledExactlyOnceWith([listen]);
+    toggleTranslation(speak, both, state, cloud);
+    expect(cloud.stop).toHaveBeenCalledExactlyOnceWith(speak);
+  });
+  it("waits for the pending consent dialog", () => {
+    const cloud = { startMany: vi.fn(), request: {} };
+    toggleTranslation(listen, both, idle, cloud);
+    expect(cloud.startMany).not.toHaveBeenCalled();
   });
 });
 
