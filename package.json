@@ -8,7 +8,9 @@
     "build": "vite build",
     "preview": "vite preview",
     "tauri": "tauri",
-    "test": "vitest run"
+    "test": "vitest run",
+    "prepare": "husky",
+    "reins:check": "reins check"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",
@@ -16,8 +18,13 @@
     "react-dom": "^19"
   },
   "devDependencies": {
+    "@agentreins/adapter-js": "^0.28.0",
+    "@agentreins/adapter-rust": "^0.28.0",
+    "@agentreins/cli": "^0.28.0",
+    "@agentreins/core": "^0.28.0",
     "@tauri-apps/cli": "^2",
     "@vitejs/plugin-react": "^5",
+    "husky": "^9.1.7",
     "vite": "^7",
     "vitest": "^3.2.7"
   }

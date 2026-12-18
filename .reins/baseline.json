@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "violations": [
+    {
+      "rule": "layer-direction",
+      "key": "layer-direction|src-tauri/src/chat/commands.rs|src-tauri/src/lib.rs",
+      "from": "src-tauri/src/chat/commands.rs",
+      "to": "src-tauri/src/lib.rs"
+    },
+    {
+      "rule": "layer-direction",
+      "key": "layer-direction|src-tauri/src/notes.rs|src-tauri/src/lib.rs",
+      "from": "src-tauri/src/notes.rs",
+      "to": "src-tauri/src/lib.rs"
+    },
+    {
+      "rule": "layer-direction",
+      "key": "layer-direction|src-tauri/src/notes_asr.rs|src-tauri/src/lib.rs",
+      "from": "src-tauri/src/notes_asr.rs",
+      "to": "src-tauri/src/lib.rs"
+    },
+    {
+      "rule": "layer-direction",
+      "key": "layer-direction|src-tauri/src/notes_install.rs|src-tauri/src/models.rs",
+      "from": "src-tauri/src/notes_install.rs",
+      "to": "src-tauri/src/models.rs"
+    },
+    {
+      "rule": "layer-direction",
+      "key": "layer-direction|src-tauri/src/piper.rs|src-tauri/src/models.rs",
+      "from": "src-tauri/src/piper.rs",
+      "to": "src-tauri/src/models.rs"
+    },
+    {
+      "rule": "layer-direction",
+      "key": "layer-direction|src/hooks/useFloatingCaptions.js|src/components/Captions/index.jsx",
+      "from": "src/hooks/useFloatingCaptions.js",
+      "to": "src/components/Captions/index.jsx"
+    },
+    {
+      "rule": "no-cycles",
+      "key": "no-cycles|src-tauri/src/chat/all.rs|src-tauri/src/chat/cloud.rs|src-tauri/src/chat/commands.rs|src-tauri/src/chat/prompt.rs|src-tauri/src/chat/query.rs|src-tauri/src/chat/search.rs|src-tauri/src/chat/store.rs|src-tauri/src/doctor.rs|src-tauri/src/lib.rs|src-tauri/src/live_cloud.rs|src-tauri/src/live_cloud/recovery.rs|src-tauri/src/live_cloud/usage.rs|src-tauri/src/live_cloud/wire.rs|src-tauri/src/models.rs|src-tauri/src/notes.rs|src-tauri/src/notes_asr.rs|src-tauri/src/notes_install.rs|src-tauri/src/pipeline.rs|src-tauri/src/piper.rs|src-tauri/src/summary_cloud.rs",
+      "from": "src-tauri/src/chat/all.rs",
+      "to": "src-tauri/src/notes.rs"
+    },
+    {
+      "rule": "no-cycles",
+      "key": "no-cycles|src-tauri/src/chat/local.rs|src-tauri/src/chat/session.rs|src-tauri/src/summarizer.rs",
+      "from": "src-tauri/src/chat/local.rs",
+      "to": "src-tauri/src/summarizer.rs"
+    },
+    {
+      "rule": "no-cycles",
+      "key": "no-cycles|src-tauri/src/config.rs|src-tauri/src/listener.rs|src-tauri/src/translator.rs|src-tauri/src/tts.rs",
+      "from": "src-tauri/src/config.rs",
+      "to": "src-tauri/src/listener.rs"
+    }
+  ]
+}

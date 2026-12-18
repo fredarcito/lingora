@@ -1,0 +1,303 @@
+# reins: architecture check on every PR and on pushes to the main branch.
+# This is the real guarantee (the pre-commit hook can be skipped with --no-verify). Make the "reins" job
+# required in branch protection, together with a human approval.
+name: reins
+
+on:
+  pull_request:
+    # ready_for_review: the AI review skips drafts, so a draft marked ready is reviewed without waiting for a push
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+
+# The architecture map comment (last step) needs to write comments and create its opt-out label.
+# To turn it off for the whole repo, delete that step. For one PR, add the label reins:no-map.
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write # labels live under issues: lets the step create reins:no-map
+
+# One run per PR at a time: two quick pushes must not race to create the comment twice.
+concurrency:
+  group: reins-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  reins:
+    runs-on: ubuntu-latest
+    outputs:
+      resolve: ${{ steps.ai-review.outputs.resolve }} # review threads of fixed findings, for reins-resolve below
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the integrity rule compares with the base branch
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: npx reins check
+      - name: Architecture map comment
+        if: "!cancelled() && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'reins:no-map')"
+        continue-on-error: true # PRs from forks get a read-only token: the comment fails, the job does not
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_REF: ${{ github.base_ref }}
+          PR_NUMBER: ${{ github.event.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          gh label create reins:no-map --description "Skip the reins architecture map comment" --color ededed 2>/dev/null || true
+          npx reins review --map --base "origin/$BASE_REF" > "$RUNNER_TEMP/pr-map.md"
+          # the first comment that starts with the marker (sed, not head: head would end the pipe early under pipefail)
+          id=$(gh api "repos/$REPO/issues/$PR_NUMBER/comments" --paginate \
+            --jq '.[] | select(.body | startswith("<!-- reins:pr-map -->")) | .id' | sed -n 1p)
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$REPO/issues/comments/$id" -F body=@"$RUNNER_TEMP/pr-map.md" > /dev/null
+          else
+            gh pr comment "$PR_NUMBER" --body-file "$RUNNER_TEMP/pr-map.md"
+          fi
+      # AI review (optional): runs only when .reins/review/config.yml exists and a provider key is set below.
+      # Set the secret of your provider and map it to its variable (opencode reads it). Skip one PR with the label
+      # reins:skip-review; review the whole PR again with reins:full-review. Each push reviews only what changed.
+      # Pause it on every PR, without a commit: set the repository variable REINS_REVIEW to off (Settings > Secrets and
+      # variables > Actions > Variables); delete it or set it to on to resume.
+      # It edits one summary comment, posts critical and major findings on their line (one review, never approve) and
+      # resolves the threads of findings fixed since the last push.
+      # opencode is kept in the Actions cache, keyed by the version pinned in the config: a push restores it in seconds
+      # instead of installing it. Pushes to the main branch fill the cache too, so every new PR finds it.
+      - name: AI review tools
+        id: reins-opencode
+        if: "!cancelled() && hashFiles('.reins/review/config.yml') != '' && (github.event_name == 'push' || (github.event_name == 'pull_request' && !github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'reins:skip-review')))"
+        continue-on-error: true # the review step installs opencode itself when these steps fail: never fail the job
+        env:
+          REINS_REVIEW: ${{ vars.REINS_REVIEW }} # off: the review is paused, nothing to install
+          REINS_HAS_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }} # true or false only, never the key: the same secret as the "AI review" step
+        run: |
+          case "$(printf %s "$REINS_REVIEW" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')" in off|false|no|disabled|paused) echo "AI review paused (REINS_REVIEW=$REINS_REVIEW): tools skipped."; exit 0 ;; esac
+          # without the provider's key the review skips, so nothing to install (forks get no secrets)
+          if [ "$REINS_HAS_KEY" != true ]; then
+            echo "No provider key: AI review tools skipped."
+            echo "REINS_TOOLS_NO_KEY=true" >> "$GITHUB_ENV" # the review step warns when it does find a key: the two checks disagree
+            exit 0
+          fi
+          version=$(sed -n "s/^[\"']\{0,1\}opencode[\"']\{0,1\}:[[:space:]]*[\"']\{0,1\}\([0-9][^\"'[:space:]#]*\).*/\1/p" .reins/review/config.yml | head -n 1) # quoted or not, CRLF or not; the first one
+          case "$version" in *[!0-9A-Za-z.+-]*) version= ;; esac # only a version reaches paths and npm: the PR writes this file
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "REINS_OPENCODE_CACHED=$version" >> "$GITHUB_ENV" # the review step installs any other version outside the cache
+      - name: AI review tools cache
+        if: "!cancelled() && steps.reins-opencode.outputs.version != ''"
+        continue-on-error: true
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/reins-opencode
+          key: reins-opencode-${{ steps.reins-opencode.outputs.version }}-${{ runner.os }}-${{ runner.arch }}
+      - name: AI review tools install
+        if: "!cancelled() && steps.reins-opencode.outputs.version != ''"
+        timeout-minutes: 5 # a stalled npm would otherwise hold the job for hours; the review step then installs it itself
+        continue-on-error: true
+        env:
+          version: ${{ steps.reins-opencode.outputs.version }}
+        run: |
+          # one folder per version, renamed into place only after npm finished: the cache never holds a half install
+          tools="$HOME/.cache/reins-opencode/$version"
+          if [ -n "$version" ] && [ ! -x "$tools/bin/opencode" ]; then
+            fresh="$HOME/.cache/reins-opencode-new-$$"
+            npm i -g --prefix "$fresh" "opencode-ai@$version"
+            mkdir -p "$HOME/.cache/reins-opencode"
+            rm -rf "$tools" # a folder left without opencode in it: mv would nest the new install inside it
+            mv "$fresh" "$tools"
+          fi
+      - name: AI review
+        id: ai-review
+        if: "!cancelled() && github.event_name == 'pull_request' && !github.event.pull_request.draft && hashFiles('.reins/review/config.yml') != '' && !contains(github.event.pull_request.labels.*.name, 'reins:skip-review')"
+        continue-on-error: true # never fails the job: check is the gate
+        timeout-minutes: 20
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.number }}
+          REPO: ${{ github.repository }}
+          FULL_REVIEW: ${{ contains(github.event.pull_request.labels.*.name, 'reins:full-review') }}
+          REINS_REVIEW: ${{ vars.REINS_REVIEW }} # off: paused on every PR until it is deleted or set to on
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }} # your provider's key, named as opencode reads it: OPENAI_API_KEY, DEEPSEEK_API_KEY...
+        run: |
+          case "$(printf %s "$REINS_REVIEW" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')" in off|false|no|disabled|paused)
+            echo "::notice title=reins AI review paused::The repository variable REINS_REVIEW is $REINS_REVIEW. Delete it or set it to on to resume."; exit 0 ;;
+          esac
+          # any provider: the step maps one secret named *_API_KEY (ANTHROPIC_, OPENAI_, DEEPSEEK_...)
+          if ! env | grep -q '_API_KEY=.'; then
+            echo "No provider key (forks get no secrets): AI review skipped."; exit 0
+          fi
+          if [ "${REINS_TOOLS_NO_KEY:-}" = true ]; then
+            echo "::warning::reins: the AI review tools step checks another secret than the one this step maps, so opencode is installed without the cache on every run. Make its REINS_HAS_KEY line name this step's secret (npx reins install --review does it)."
+          fi
+          gh label create reins:skip-review --description "Skip the reins AI review" --color ededed 2>/dev/null || true
+          gh label create reins:full-review --description "reins AI review of the whole PR, not only the last push" --color ededed 2>/dev/null || true
+          # the previous summary first, so a failure anywhere after this marks it. Only the workflow's own comment: anyone
+          # who can comment could post a marker that skips the review. gh's output goes to a file: through a pipe (no
+          # pipefail here) a failed listing read as no summary, and the run posted a second one and brought back dismissals
+          if ! gh api "repos/$REPO/issues/$PR_NUMBER/comments" --paginate \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- reins:review "))) | .id' > "$RUNNER_TEMP/review-summary-ids"; then
+            echo "::error::reins: could not list the pull request's comments; without the previous summary the review would post a second one"
+            exit 1
+          fi
+          id=$(sed -n 1p "$RUNNER_TEMP/review-summary-ids")
+          if [ -n "$id" ]; then gh api "repos/$REPO/issues/comments/$id" --jq .body > "$RUNNER_TEMP/review-previous.md"; fi
+          # a review that stops before its summary: the previous summary gets a note on top so it does not look current.
+          # Its marker line stays first, so the next run still reviews only what changed; an older failure note is replaced.
+          noted=false
+          note_failure() {
+            noted=true
+            if [ -z "$id" ]; then return 0; fi
+            # without the previous summary's marker line the note would replace it, marker and dismissals with it
+            if ! head -n 1 "$RUNNER_TEMP/review-previous.md" 2> /dev/null | grep -q '^<!-- reins:review '; then return 0; fi
+            {
+              sed -n 1p "$RUNNER_TEMP/review-previous.md"
+              printf '%s\n' '<!-- reins:failed -->' '> [!CAUTION]' \
+                "> **The review of ${HEAD_SHA:0:7} failed** ($1): see [the job log]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID). Below: the review of an earlier push." ''
+              sed 1d "$RUNNER_TEMP/review-previous.md" | sed '/^<!-- reins:failed -->$/,/^$/d'
+            } > "$RUNNER_TEMP/review-failed.md"
+            gh api -X PATCH "repos/$REPO/issues/comments/$id" -F body=@"$RUNNER_TEMP/review-failed.md" > /dev/null \
+              || echo "::warning::reins: the previous summary could not get the failure note"
+          }
+          # any other failure before the new summary is written (the checkout, the opencode install): bash -e ends the
+          # step here, and this trap still writes the note
+          note_on_exit=true
+          trap 'code=$?; if [ "$code" -ne 0 ] && [ "$note_on_exit" = true ] && [ "$noted" != true ]; then note_failure "the step stopped with exit code $code"; fi' EXIT
+          # line numbers of inline comments are the PR head's, not the merge commit's that checkout made
+          git checkout -q "$HEAD_SHA"
+          version=$(sed -n "s/^[\"']\{0,1\}opencode[\"']\{0,1\}:[[:space:]]*[\"']\{0,1\}\([0-9][^\"'[:space:]#]*\).*/\1/p" .reins/review/config.yml | head -n 1) # quoted or not, CRLF or not; the first one
+          # the PR head may pin another version than the merge commit the steps above read and cached: that one goes to a
+          # temporary folder, so the cache saved after the job holds only its own key's version
+          # (no version: nothing to install, reins review reports the config error)
+          case "$version" in *[!0-9A-Za-z.+-]*) version= ;; esac # only a version reaches paths and npm: the PR writes this file
+          root="$HOME/.cache/reins-opencode"
+          if [ "$version" != "${REINS_OPENCODE_CACHED:-}" ]; then root="$RUNNER_TEMP/reins-opencode"; fi
+          # one folder per version, renamed into place only after npm finished: the cache never holds a half install
+          tools="$root/$version"
+          if [ -n "$version" ] && [ ! -x "$tools/bin/opencode" ]; then
+            fresh="$root-new-$$"
+            npm i -g --prefix "$fresh" "opencode-ai@$version"
+            mkdir -p "$root"
+            rm -rf "$tools" # a folder left without opencode in it: mv would nest the new install inside it
+            mv "$fresh" "$tools"
+          fi
+          export PATH="$tools/bin:$PATH"
+          set -- --executor opencode --base "origin/$BASE_REF" --json
+          if [ "$FULL_REVIEW" = "true" ]; then set -- "$@" --full; fi
+          # jq helpers for the threads: the workflow's logins exactly (it authors as github-actions, resolves as
+          # github-actions[bot]; a prefix would let a github-actions-x account pass); a reins thread is one the workflow
+          # opened with a finding tag
+          threads_jq='def workflow: . == "github-actions" or . == "github-actions[bot]";
+            def tag: "<!-- reins:finding ([0-9a-f]+) -->";
+            def finding: [.opening.nodes[0].body // "" | scan(tag)] | last | .[0]?; # the last tag is the real one: the text before it may quote another
+            def reins_thread: (.opening.nodes[0].author.login // "" | workflow) and (.opening.nodes[0].body // "" | test(tag));'
+          if [ -n "$id" ]; then
+            set -- "$@" --previous "$RUNNER_TEMP/review-previous.md"
+            # every thread, 100 per page; per thread only its opening comment (the finding's tag) and its last five (the
+            # resolver's reason). gh's output goes to a file first: through a pipe (no pipefail here) a failed request read as no threads
+            if ! gh api graphql --paginate -F owner="${REPO%/*}" -F name="${REPO#*/}" -F pr="$PR_NUMBER" -f query='
+              query($owner: String!, $name: String!, $pr: Int!, $endCursor: String) { repository(owner: $owner, name: $name) { pullRequest(number: $pr) {
+                reviewThreads(first: 100, after: $endCursor) { pageInfo { hasNextPage endCursor } nodes { id isResolved resolvedBy { login }
+                  opening: comments(first: 1) { nodes { body author { login } } } latest: comments(last: 5) { nodes { body author { login } } } } } } } }' \
+                > "$RUNNER_TEMP/review-threads-pages.json" \
+              || ! jq -s '[.[].data.repository.pullRequest.reviewThreads.nodes[]]' "$RUNNER_TEMP/review-threads-pages.json" > "$RUNNER_TEMP/review-threads.json"; then
+              echo "::error::reins: could not read the pull request's review threads; without them dismissed findings would come back"
+              note_failure "could not read the review threads"
+              exit 1
+            fi
+            # threads of reins findings a person resolved: the resolver's latest reply is the reason (another person's question
+            # is not), empty when they wrote none; the review stops raising them. The list is complete: a dismissal missing
+            # from it (its thread reopened) opens again. Threads this workflow resolved (the finding was fixed) are not
+            # dismissals: a regression must show again.
+            jq "$threads_jq"' [.[] | select(.isResolved and reins_thread) | select(.resolvedBy.login // "" | workflow | not)
+              | (.resolvedBy.login // "") as $by | { id: finding, by: $by, reason: ([.latest.nodes[] | select($by != "" and .author.login == $by) | .body] | last // "") }]' \
+              "$RUNNER_TEMP/review-threads.json" > "$RUNNER_TEMP/review-dismissed.json"
+            set -- "$@" --dismissed "$RUNNER_TEMP/review-dismissed.json"
+          fi
+          status=0
+          npx reins review "$@" > "$RUNNER_TEMP/review.json" || status=$?
+          if ! jq -er .summary "$RUNNER_TEMP/review.json" > "$RUNNER_TEMP/review.md" 2> /dev/null; then
+            # reins stopped before writing a summary (a config error, a crash): the last push's summary would look current
+            note_failure "it stopped before writing a summary"
+            if [ "$status" -eq 0 ]; then status=1; fi
+            exit $status
+          fi
+          # inline comments before the summary: the summary's marker records them as posted, so it is saved only after the
+          # post. A finding with an open thread (a run cancelled between the post and the summary) is not posted again; a
+          # resolved thread does not count: a finding fixed and then back gets its inline comment again
+          posted='[]'
+          if [ -f "$RUNNER_TEMP/review-threads.json" ]; then
+            posted=$(jq -c "$threads_jq"' [.[] | select((.isResolved | not) and reins_thread) | finding]' "$RUNNER_TEMP/review-threads.json")
+          fi
+          jq --argjson posted "$posted" '[.inline.comments[] | select(.id as $finding | $posted | index($finding) | not)]' \
+            "$RUNNER_TEMP/review.json" > "$RUNNER_TEMP/review-new-inline.json"
+          if [ "$(jq length "$RUNNER_TEMP/review-new-inline.json")" -gt 0 ]; then
+            jq --arg sha "$HEAD_SHA" '{commit_id: $sha, event: "COMMENT", comments: [.[] | del(.id)]}' \
+              "$RUNNER_TEMP/review-new-inline.json" > "$RUNNER_TEMP/review-inline.json"
+            if ! gh api "repos/$REPO/pulls/$PR_NUMBER/reviews" --input "$RUNNER_TEMP/review-inline.json" > /dev/null; then
+              # one bad line makes GitHub refuse the whole review: post them one by one, skip the ones it refuses. A POST
+              # that failed after GitHub created the review (a timeout) posted them already: the workflow's comments on
+              # this commit are read first and their findings skipped; without that list none is posted (all are in the summary)
+              if gh api "repos/$REPO/pulls/$PR_NUMBER/comments" --paginate --jq '.[] | select(.user.login == "github-actions[bot]" and .original_commit_id == "'"$HEAD_SHA"'")
+                | [.body | scan("<!-- reins:finding ([0-9a-f]+) -->")] | last | .[0]? // empty' > "$RUNNER_TEMP/review-inline-posted"; then
+                jq -c --arg sha "$HEAD_SHA" --rawfile posted "$RUNNER_TEMP/review-inline-posted" \
+                  '($posted | split("\n")) as $done | .[] | select(.id as $finding | $done | index($finding) | not) | del(.id) + {commit_id: $sha}' \
+                  "$RUNNER_TEMP/review-new-inline.json" | while read -r comment; do
+                  echo "$comment" | gh api "repos/$REPO/pulls/$PR_NUMBER/comments" --input - > /dev/null \
+                    || echo "::warning::reins: one inline comment not posted (it is in the summary comment)"
+                done
+              else
+                echo "::warning::reins: the inline comments were not posted (they are in the summary comment)"
+              fi
+            fi
+          fi
+          # the trap's note is off from here: a PATCH can fail after GitHub saved it, and the note would put the old summary
+          # back. A failed PATCH reads the comment again: the note goes on only when it does not hold the new summary (its
+          # first line, the marker, names the reviewed commit); when that read fails too, nothing is written
+          note_on_exit=false
+          if [ -n "$id" ]; then
+            if ! gh api -X PATCH "repos/$REPO/issues/comments/$id" -F body=@"$RUNNER_TEMP/review.md" > /dev/null; then
+              if saved=$(gh api "repos/$REPO/issues/comments/$id" --jq .body); then
+                if [ "$(printf '%s\n' "$saved" | head -n 1)" != "$(head -n 1 "$RUNNER_TEMP/review.md")" ]; then
+                  note_failure "its summary could not be saved"
+                fi
+              fi
+              exit 1
+            fi
+          else
+            gh pr comment "$PR_NUMBER" --body-file "$RUNNER_TEMP/review.md"
+          fi
+          if [ "$(jq '.inline.resolve | length' "$RUNNER_TEMP/review.json")" -gt 0 ] && [ -f "$RUNNER_TEMP/review-threads.json" ]; then
+            # resolving a thread needs contents: write, which this job (it runs the PR's code) does not get: reins-resolve does it
+            # only the workflow's own threads: a person's thread that quotes a finding tag is never resolved by the bot
+            threads=$(jq -r --slurpfile review "$RUNNER_TEMP/review.json" "$threads_jq"' $review[0].inline.resolve as $fixed
+              | .[] | select((.isResolved | not) and reins_thread) | select(finding as $id | $fixed | index($id)) | .id' \
+              "$RUNNER_TEMP/review-threads.json" | tr '\n' ' ')
+            echo "resolve=$threads" >> "$GITHUB_OUTPUT"
+          fi
+          exit $status
+
+  # AI review threads (optional): resolves the threads of findings the last push fixed. GitHub only lets a token with
+  # contents: write resolve a conversation, so it runs apart: no checkout and none of the PR's code, only API calls.
+  reins-resolve:
+    needs: reins
+    if: "!cancelled() && needs.reins.outputs.resolve != ''"
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Resolve threads of fixed findings
+        env:
+          GH_TOKEN: ${{ github.token }}
+          THREADS: ${{ needs.reins.outputs.resolve }}
+        run: |
+          for thread in $THREADS; do
+            gh api graphql -F thread="$thread" -f query='mutation($thread: ID!) { resolveReviewThread(input: {threadId: $thread}) { thread { id } } }' > /dev/null \
+              || echo "::warning::reins: one review thread not resolved"
+          done

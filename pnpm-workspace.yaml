@@ -3,3 +3,9 @@ packages:
 
 allowBuilds:
   esbuild: true
+
+minimumReleaseAgeExclude:
+  - "@agentreins/adapter-js@0.28.0"
+  - "@agentreins/adapter-rust@0.28.0"
+  - "@agentreins/cli@0.28.0"
+  - "@agentreins/core@0.28.0"

@@ -1,0 +1,22 @@
+# AI review of pull requests (reins review --executor opencode). Optional and off by default.
+# To turn it on: copy this file to .reins/review/config.yml, pick the models and add the provider's key as a repo secret.
+# reins builds the instructions and runs opencode headless, read-only; opencode talks to the provider.
+# Credentials never go here: opencode reads the provider's usual variable (ANTHROPIC_API_KEY, OPENAI_API_KEY,
+# GOOGLE_GENERATIVE_AI_API_KEY, GROQ_API_KEY, DEEPSEEK_API_KEY...).
+# Another model: npx reins install --review --model <provider>/<model> (ids on https://models.dev) sets it and its key.
+
+models:                         # opencode model ids: <provider>/<model>
+  find: anthropic/claude-haiku-5-5    # required: the first pass, which lists every candidate (what it misses, nothing finds).
+                                      # anthropic/claude-sonnet-5-5 finds more (trust and permission issues) at ~8x the cost:
+                                      # $0.24 vs $0.03 for one push of 12 files on reins' own PR (2026-12-07)
+  verify: anthropic/claude-haiku-5-5  # optional: the second pass, which checks each candidate in the code; without it, one pass
+  # fallback: groq/openai/gpt-oss-120b  # optional: re-runs a pass when the main model fails (no credit, rate limit, 5xx)
+opencode: 1.19.6                # required: the opencode version the CI step installs (pinned)
+# max-cost-per-run: 1.00        # optional, USD: the verify pass is skipped when the find pass already spent this (priced by opencode from models.dev; a model with no price there cannot be capped)
+# timeout-minutes: 8            # optional, per pass
+# severities: [critical, major] # optional, default: shown in full in the summary; the rest are listed collapsed
+# inline: [critical, major]     # optional, default: only these get a comment on their line, so the PR stays quiet ([] for none)
+# max-findings: 6               # optional, default 6: shown in full; the rest are listed collapsed
+# ignore:                       # optional globs on top of the defaults (lockfiles, *.min.*, dist/, build/, *.snap)
+#   - "src/generated/**"
+# language: en                  # optional: language of the review text

@@ -12,3 +12,9 @@ experimentos/
 
 # Claude Code personal settings
 .claude/settings.local.json
+
+# reins: local state (not shared)
+.reins/backlog/
+.reins/progress/
+.reins/tmp/
+.reins/init-report.md
